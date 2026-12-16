@@ -618,6 +618,7 @@ namespace
     // 43E0A5 is the login update's native pop call, after state=7.
     // Keep the pop; append search to the native FIFO instead of rewriting
     // the screen stack. The engine owns both transitions and cleanup.
+    bool traceDirectTransition = false;
     void __fastcall QueueSearchAfterLogin(void* frontend, void*)
     {
         bool prepared = false;
@@ -673,10 +674,72 @@ namespace
         {
             searchMenuAttempted = true;
             submitAttempted = true;
+            traceDirectTransition = true;
             hook_output("[SpyNode] FastJoin v9: queued lobby search immediately after native login pop.");
             JoinTiming("connected; specific search queued");
             reinterpret_cast<void(__thiscall*)(void*, int)>(0x41D6B0)(frontend, 0x3C);
         }
+    }
+
+    // Trace the native FIFO consumer and transition-completion poll. These
+    // functions are called by the frontend update, not by networking code.
+    void __fastcall TraceTransitionQueue(void* self, void*)
+    {
+        const bool trace = traceDirectTransition && LoginTimingActive() &&
+            self == *reinterpret_cast<void**>(0x6957A8);
+        const int count = trace ? Field<int>(self, 0x4C) : 0;
+        const int busy = trace ? Field<unsigned char>(self, 0x50) : 0;
+        int next = 0;
+        if (trace && count > 0 && count <= 10 && !busy)
+        {
+            const int head = Field<int>(self, 0x48);
+            if (head >= 0 && head < 10)
+                next = Field<int>(self, 0x1C + 4 * ((head + 1) % 10));
+            hook_output("[SpyNode] v10 FIFO dispatch: pending=%d next=%X current=%X",
+                count, next, reinterpret_cast<int(__thiscall*)(void*)>(0x41D740)(self));
+            JoinTiming("native FIFO dispatch");
+        }
+        reinterpret_cast<void(__thiscall*)(void*)>(0x4207C0)(self);
+    }
+
+    void __fastcall TraceTransitionPoll(void* self, void*, int current, int previous)
+    {
+        const bool trace = traceDirectTransition && LoginTimingActive() &&
+            self == *reinterpret_cast<void**>(0x6957A8);
+        const bool busy = trace && Field<unsigned char>(self, 0x50);
+        reinterpret_cast<void(__thiscall*)(void*, int, int)>(0x420AC0)(self, current, previous);
+        if (busy && !Field<unsigned char>(self, 0x50))
+        {
+            hook_output("[SpyNode] v10 native transition complete: current=%X previous=%X now=%X pending=%d",
+                current, previous, reinterpret_cast<int(__thiscall*)(void*)>(0x41D740)(self),
+                Field<int>(self, 0x4C));
+            JoinTiming("native screen transition complete");
+            if (reinterpret_cast<int(__thiscall*)(void*)>(0x41D740)(self) == 0x3C)
+                traceDirectTransition = false;
+        }
+    }
+
+    void InstallTransitionDiagnostics()
+    {
+        const unsigned int sites[] = {0x420B77, 0x420BBB};
+        const unsigned int targets[] = {0x4207C0, 0x420AC0};
+        for (int i = 0; i < 2; ++i)
+        {
+            unsigned char expected[5] = {0xE8}, actual[5]{};
+            const int displacement = static_cast<int>(targets[i]) - static_cast<int>(sites[i] + 5);
+            memcpy(expected + 1, &displacement, sizeof(displacement));
+            SIZE_T read = 0;
+            if (!ReadProcessMemory(GetCurrentProcess(), reinterpret_cast<const void*>(sites[i]),
+                actual, sizeof(actual), &read) || read != sizeof(actual) ||
+                memcmp(actual, expected, sizeof(expected)) != 0)
+            {
+                hook_output("[SpyNode] v10 transition diagnostics skipped: incompatible call %08X", sites[i]);
+                return;
+            }
+        }
+        InstallCallback("SpyNodeTransitionQueue", &TraceTransitionQueue, {cb::call(0x420B77)});
+        InstallCallback("SpyNodeTransitionPoll", &TraceTransitionPoll, {cb::call(0x420BBB)});
+        hook_output("[SpyNode] FastJoin v10 native transition diagnostics installed.");
     }
 
     void InstallDirectSearch()
@@ -693,6 +756,7 @@ namespace
         }
         InstallCallback("SpyNodeDirectSearch", &QueueSearchAfterLogin, {cb::call(0x43E0A5)});
         hook_output("[SpyNode] FastJoin v9 captured login object experiment installed.");
+        InstallTransitionDiagnostics();
     }
 
     void InstallLoginTiming()
