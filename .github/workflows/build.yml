@@ -1,0 +1,37 @@
+name: Build Windows DLL
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: windows-2022
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: microsoft/setup-msbuild@v2
+      - name: Build x86 Release
+        shell: pwsh
+        run: |
+          msbuild mc2hook/mc2hook.sln /m /p:Configuration=Release /p:Platform=x86 /p:OutDir="${{ github.workspace }}\build\"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Prepare DLL
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force dist | Out-Null
+          Copy-Item build/mc2hook.dll dist/dinput8.dll -ErrorAction Stop
+          (Get-FileHash dist/dinput8.dll -Algorithm SHA256).Hash.ToLowerInvariant() + '  dinput8.dll' | Set-Content dist/SHA256SUMS.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: mc2hook-spynode-x86
+          path: dist/
+          if-no-files-found: error
+          retention-days: 30
