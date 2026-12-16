@@ -14,3 +14,33 @@ Note that this still requires installing parts of the [Build Tools for Visual St
 - `Windows Universal C Runtime`
 - `C++ Build Tools core features`
 - `C++ core features`
+
+
+## Experimental SpyNode lobby search
+
+This is an opt-in first step toward browser-to-game joining, not automatic joining yet. Back up your existing DLL and INI before testing. Build the Win32 DLL using the existing Visual Studio solution and install it alongside a legally obtained compatible game executable.
+
+In mc2hook.ini:
+
+```ini
+[SpyNode]
+Enabled=1
+ExperimentalLobbySearch=1
+
+[Debug]
+EnableLogFile=1
+```
+
+Launch from the game directory:
+
+```powershell
+.\mc2.exe -skipintro -spynodejoin "Test Lobby"
+```
+
+Enter Internet multiplayer normally, choose Join Specific Game, enter a placeholder if required and submit. The hook substitutes the startup lobby name at the native hostname search call. Select the intended result manually. Only ASCII letters, digits, spaces and hyphens, maximum 32 characters, are supported. Native search is substring-based; duplicate names can occur. Password-protected lobbies still require normal game interaction. Without the option, the normal search and default OpenSpy endpoints are unchanged. With SpyNode enabled, the four existing GameSpy hostname patches use spynode.net instead.
+
+Static analysis of the operator-provided executable (SHA-256 058610949fa7edb7106400b4a90e2c5233dea485da618a478565c5280b6221f2): native hostname search at 0x418470, caller at 0x4372F8; the new hook checks the original CALL bytes before installing. Native host selection routine begins at 0x436140. These are observations for this executable only, not universal addresses. No game executable is included. The existing upstream hooks still have their own version assumptions.
+
+Test plan: compare unmodified search, valid startup name, invalid startup name, no results, multiple results, a password-protected result and a normal manual join. Record whether the log contains the SpyNode search message and the expected lobby appears. Do not use -netjoin, which entered the LAN-oriented state during operator testing.
+
+Remaining work: identify safe frontend navigation and session selection, resolve an opaque lobby ID via a trusted SpyNode endpoint, register an explicitly installed Windows URL handler and only expose a website join button once the full flow is verified. No browser protocol is registered by this build.
