@@ -97,3 +97,7 @@ Set FastJoinLoginAnimations=1 to attempt acceleration of the two local login ani
 ### FastJoin v6 (experimental)
 
 Use the v5 INI settings unchanged. The native success handler at 43D757 invokes 446290 on login+DC, initializing animation state 1, not 2. Correct the post-login guard and attempt completion immediately after native success setup, with the existing successful-object and connected-state checks. Preserve the normal pop and main-menu stack for this test; direct replacement of the login screen needs separate stack-lifecycle verification. Compare timing entries and verify multiplayer interaction. Set FastJoinLoginAnimations=0 to restore the v4 animation behavior.
+
+### FastJoin v7 (experimental)
+
+Add FastJoinDirectSearch=1 to the v6 configuration. At the verified native login pop call (43E0A5), after successful login and native state 7, prepare the existing specific-search mode using the main menu object. Preserve the original pop and append the search request to the engine's native transition FIFO, rather than modifying the stack. This attempts to avoid waiting for a main-menu update; it does not guarantee the engine will suppress the intermediate menu animation. Failed prerequisites retain v6 navigation. Restart with FastJoinDirectSearch=0 if the queued transition fails. Test joining, leaving the lobby, normal menu navigation and login failure. No runtime validation yet.
