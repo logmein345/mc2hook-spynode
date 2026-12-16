@@ -1,6 +1,8 @@
 using System;
 using System.Diagnostics;
 using System.IO;
+using Microsoft.Win32;
+using System.Windows.Forms;
 using System.Text.RegularExpressions;
 
 internal static class SpyNodeJoin
@@ -18,6 +20,48 @@ internal static class SpyNodeJoin
         if (!Regex.IsMatch(name, @"\A[A-Za-z0-9 -]{1,32}\z") || name != name.Trim())
             throw new ArgumentException("Unsupported lobby name.");
         return name;
+    }
+
+    private const string ProtocolKey = @"Software\Classes\spynode";
+    private static int ManageRegistration()
+    {
+        string directory = AppDomain.CurrentDomain.BaseDirectory;
+        string command = "\"" + Path.Combine(directory, "SpyNodeJoin.exe") + "\" \"%1\"";
+        bool registered;
+        using (RegistryKey key = Registry.CurrentUser.OpenSubKey(ProtocolKey))
+        {
+            registered = key != null;
+            if (registered)
+            {
+                using (RegistryKey existing = key.OpenSubKey(@"shell\open\command"))
+                {
+                    if (existing == null || !String.Equals(existing.GetValue("") as string, command, StringComparison.OrdinalIgnoreCase))
+                        throw new InvalidOperationException("SpyNode links are registered to another installation. Remove that registration first.");
+                }
+            }
+        }
+        if (registered)
+        {
+            if (MessageBox.Show("SpyNode links are already registered for this installation. Remove registration?", "SpyNode setup", MessageBoxButtons.YesNo, MessageBoxIcon.Question, MessageBoxDefaultButton.Button2) != DialogResult.Yes)
+                return 0;
+            Registry.CurrentUser.DeleteSubKeyTree(ProtocolKey);
+            MessageBox.Show("SpyNode links have been unregistered.", "SpyNode setup");
+            return 0;
+        }
+        foreach (string file in new[] { "mc2.exe", "dinput8.dll", "SpyNodeJoin.exe" })
+            if (!File.Exists(Path.Combine(directory, file)))
+                throw new FileNotFoundException("Place SpyNodeJoin.exe alongside mc2.exe and the SpyNode hook.");
+        if (MessageBox.Show("Register SpyNode join links for this Windows user?", "SpyNode setup", MessageBoxButtons.YesNo, MessageBoxIcon.Question, MessageBoxDefaultButton.Button2) != DialogResult.Yes)
+            return 0;
+        using (RegistryKey key = Registry.CurrentUser.CreateSubKey(ProtocolKey))
+        {
+            key.SetValue("", "URL:SpyNode Join Protocol", RegistryValueKind.String);
+            key.SetValue("URL Protocol", "", RegistryValueKind.String);
+            using (RegistryKey open = key.CreateSubKey(@"shell\open\command"))
+                open.SetValue("", command, RegistryValueKind.String);
+        }
+        MessageBox.Show("SpyNode links are registered. You can now open join links from your browser.", "SpyNode setup");
+        return 0;
     }
 
     [STAThread]
@@ -44,6 +88,8 @@ internal static class SpyNodeJoin
                 }
                 return Parse("spynode://join/mclub2pc/Test%20Lobby") == "Test Lobby" ? 0 : 1;
             }
+            if (args.Length == 0)
+                return ManageRegistration();
             if (args.Length != 1)
                 throw new ArgumentException("Expected exactly one SpyNode join link.");
             string name = Parse(args[0]);

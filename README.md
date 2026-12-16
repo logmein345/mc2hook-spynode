@@ -60,13 +60,16 @@ With the previous experimental search and selection options enabled, set `AutoNa
 
 ### Joining from a web link (experimental)
 
-Extract SpyNodeJoin.exe and Register-SpyNode.ps1 from the build artifact alongside mc2.exe and the compatible SpyNode dinput8.dll. Enable the previously documented SpyNode search, auto-selection and navigation options in mc2hook.ini. In PowerShell in the game directory, inspect the registration script and run:
+Extract SpyNodeJoin.exe and dinput8.dll from the build artifact alongside mc2.exe. Enable the previously documented SpyNode search, auto-selection and navigation options in mc2hook.ini.
 
-```powershell
-.\Register-SpyNode.ps1
-Start-Process 'spynode://join/mclub2pc/Test%20Lobby'
+Double-click SpyNodeJoin.exe in File Explorer and confirm registration. No PowerShell, execution policy changes or administrator privileges are required. Double-click it again to remove registration if desired. Existing registration from the previous script for the same installation is recognized; another installation's registration is not overwritten.
+
+Test by opening this address in your browser or Windows Run:
+
+```text
+spynode://join/mclub2pc/SpyNode%20QR2%20Test
 ```
 
-Replace Test%20Lobby with the exact active lobby name, percent-encoding spaces. Accept the launcher confirmation. The browser may also request permission to open the application. The launcher invokes only mc2.exe in its own installation folder, without a shell. It accepts the same ASCII letters, digits, spaces and hyphens (1–32 characters, no leading or trailing spaces) as the hook. It does not change the INI, download anything, or request administrator privileges. Registration is per Windows user; it refuses to overwrite another installation's handler. To remove it, run ` .\Register-SpyNode.ps1 -Unregister `. If PowerShell execution policy blocks the script, inspect it and follow your local policy; do not disable policy globally.
+Replace the name with an active lobby name, percent-encoding spaces. Accept the launcher confirmation. The browser may also request permission to open the application. The launcher invokes only mc2.exe in its own installation folder, without a shell. It accepts ASCII letters, digits, spaces and hyphens (1–32 characters, no leading or trailing spaces). It does not change the INI or download anything. Windows SmartScreen may still warn about unsigned executables.
 
-This adds the Windows side only; no website or Discord changes yet. The native hook retains its existing matching and profile-selection behavior. The launcher parser self-tests run in CI; browser-to-game behavior still needs a Windows test.
+The launcher parser self-tests run in CI; registration and browser-to-game behavior require Windows runtime testing.
