@@ -579,15 +579,20 @@ namespace
             successfulExitAnimation = static_cast<unsigned char*>(self) + 0xDC;
         }
         reinterpret_cast<void(__thiscall*)(void*)>(0x43D6E0)(self);
+        if (fastLoginAnimations && LoginTimingActive() && successfulExitAnimation &&
+            *reinterpret_cast<unsigned char*>(0x6956F8) &&
+            FinishLoginAnimation(successfulExitAnimation, 1))
+            JoinTiming("post-login animation accelerated at native success");
     }
 
     int __fastcall TraceLoginPostWait(void* self, void*)
     {
-        // Shared with cancellation. Only accelerate the success-state
-        // animation at login+DC, after the native ready handler ran.
+        // Native success handler 43D757 calls 446290 on login+DC,
+        // which initializes state 1 (not state 2). Cancellation shares
+        // the poll site; restrict acceleration to the successful object.
         if (fastLoginAnimations && self == successfulExitAnimation && !postWaitDone &&
             *reinterpret_cast<unsigned char*>(0x6956F8) &&
-            FinishLoginAnimation(self, 2))
+            FinishLoginAnimation(self, 1))
             JoinTiming("post-login animation accelerated");
         const int active = reinterpret_cast<int(__thiscall*)(void*)>(0x446260)(self);
         if (LoginTimingActive())
