@@ -149,6 +149,209 @@ namespace
         reinterpret_cast<void(__thiscall*)(void*, int)>(0x4365B0)(self, match);
     }
 
+    // The original frontend update and confirmation event are reused; only the
+    // current, recognized screen is eligible for an automated action.
+    bool autoProfile = false;
+    bool profileAttempted = false;
+    bool connectAttempted = false;
+    bool nicknameAttempted = false;
+    bool searchMenuAttempted = false;
+    bool submitAttempted = false;
+    bool navigationBusy = false;
+
+    template<typename T>
+    T& Field(void* object, unsigned int offset)
+    {
+        return *reinterpret_cast<T*>(static_cast<unsigned char*>(object) + offset);
+    }
+
+    bool IsCurrentScreen(void* self, int screen, unsigned int table, unsigned int offset)
+    {
+        if (!self || Field<unsigned int>(self, 0) != table ||
+            !(Field<unsigned char>(self, 0x44) & 1))
+            return false;
+        void* frontend = *reinterpret_cast<void**>(0x6957A8);
+        if (!frontend || Field<int>(frontend, 0x4C) != 0 ||
+            reinterpret_cast<int(__thiscall*)(void*)>(0x41D740)(frontend) != screen)
+            return false;
+        void* groups = Field<void*>(frontend, 4);
+        return groups && Field<void*>(groups, offset) == self;
+    }
+
+    bool NativeReady(void* self)
+    {
+        auto table = Field<unsigned int*>(self, 0);
+        void* button = Field<void*>(self, 0x50);
+        return button && (Field<unsigned char>(button, 0x44) & 1) &&
+            reinterpret_cast<bool(__thiscall*)(void*)>(table[0xAC / 4])(self);
+    }
+
+    void Confirm(void* self)
+    {
+        auto table = Field<unsigned int*>(self, 0);
+        void* result = nullptr;
+        // Same event and argument layout as native -autoprogressfe.
+        reinterpret_cast<void(__thiscall*)(void*, void**, unsigned int, void**)>(
+            table[0x14 / 4])(self, &Field<void*>(self, 0x50), 0xC0000BB8, &result);
+        if (result)
+            reinterpret_cast<void(__thiscall*)(void*)>(Field<unsigned int*>(result, 0)[2])(result);
+    }
+
+    bool SetMenuChoice(void* self, unsigned int nameAddress, int value)
+    {
+        void* variable = nullptr;
+        const char* name = *reinterpret_cast<const char**>(nameAddress);
+        reinterpret_cast<void**(__thiscall*)(void*, void**, const char*)>(
+            0x4633C0)(self, &variable, name);
+        if (!variable)
+            return false;
+        reinterpret_cast<void(__thiscall*)(void*, int)>(0x55EE70)(variable, value);
+        const bool ok = reinterpret_cast<int(__thiscall*)(void*)>(0x55E930)(variable) == value;
+        reinterpret_cast<void(__thiscall*)(void*)>(Field<unsigned int*>(variable, 0)[3])(variable);
+        return ok;
+    }
+
+    bool NavigationRequested()
+    {
+        wchar_t name[33]{};
+        return autoSelectEnabled && !autoSelectConsumed && !navigationBusy && ReadLobbyName(name);
+    }
+
+    void __fastcall UpdateProfile(void* self, void*)
+    {
+        reinterpret_cast<void(__thiscall*)(void*)>(0x440A50)(self);
+        if (!autoProfile || profileAttempted || !NavigationRequested() ||
+            !IsCurrentScreen(self, 0x14, 0x637928, 0x3C) ||
+            (Field<int>(self, 0x64) != 0 && Field<int>(self, 0x64) != 1) ||
+            !NativeReady(self))
+            return;
+        void* data = Field<void*>(self, 0x60);
+        void* list = data ? Field<void*>(data, 8) : nullptr;
+        if (!list)
+            return;
+        const int index = Field<int>(list, 0x9C);
+        // The game's confirm handler checks the entry flag and nonnegative
+        // profile ID; never select create/delete/special entries.
+        if (index < 0 || index >= 12 ||
+            Field<unsigned char>(list, 0xA8 + 24 * index) != 1 ||
+            !Field<void*>(list, 0x6C + 4 * index) ||
+            Field<int>(list, 0xB0 + 24 * index) < 0)
+            return;
+        profileAttempted = true;
+        navigationBusy = true;
+        hook_output("[SpyNode] Confirming highlighted existing profile.");
+        Confirm(self);
+        navigationBusy = false;
+    }
+
+    void __fastcall UpdateMainMenu(void* self, void*)
+    {
+        reinterpret_cast<void(__thiscall*)(void*)>(0x42AA00)(self);
+        if (!NavigationRequested() || !IsCurrentScreen(self, 0x1E, 0x633098, 0x40) ||
+            !NativeReady(self))
+            return;
+
+        const int state = Field<int>(self, 0x80);
+        const bool connected = *reinterpret_cast<unsigned char*>(0x6956F8) != 0;
+        if (state == 0)
+        {
+            bool& attempted = connected ? searchMenuAttempted : connectAttempted;
+            if (attempted)
+                return;
+            attempted = true;
+            navigationBusy = true;
+            // MainSelectionVar=2 (multiplayer), NetworkTypeVar=1 (Internet),
+            // InternetRoleVar=0 (connect/name screen) or 5 (specific game).
+            if (SetMenuChoice(self, 0x662410, 2) &&
+                SetMenuChoice(self, 0x662450, 1) &&
+                SetMenuChoice(self, 0x662458, connected ? 5 : 0))
+            {
+                hook_output("[SpyNode] Auto navigation: %s.", connected ? "specific game" : "Internet connection");
+                Confirm(self);
+            }
+            else
+                hook_output("[SpyNode] Menu variable unavailable; use manual navigation.");
+            navigationBusy = false;
+        }
+        else if (state == 1 && connected && searchMenuAttempted && !submitAttempted)
+        {
+            void* data = Field<void*>(self, 0x60);
+            void* textbox = data ? Field<void*>(data, 0x28) : nullptr;
+            if (!textbox)
+                return;
+            submitAttempted = true;
+            navigationBusy = true;
+            // The validated full name is substituted by the existing search
+            // hook; a single character satisfies the native dialog's input limit.
+            reinterpret_cast<void(__thiscall*)(void*, const char*)>(0x44D8B0)(textbox, "A");
+            hook_output("[SpyNode] Auto navigation: submitting specific game search.");
+            // Use the same textbox sender/event as the native dialog handler.
+            void* result = nullptr;
+            reinterpret_cast<void(__thiscall*)(void*, void**, unsigned int, void**)>(
+                0x42AC20)(self, &Field<void*>(data, 0x28), 0x40022790, &result);
+            if (result)
+                reinterpret_cast<void(__thiscall*)(void*)>(Field<unsigned int*>(result, 0)[2])(result);
+            navigationBusy = false;
+        }
+    }
+
+    void __fastcall UpdateNetworkName(void* self, void*)
+    {
+        reinterpret_cast<void(__thiscall*)(void*)>(0x43D130)(self);
+        if (nicknameAttempted || !NavigationRequested() || !connectAttempted ||
+            !IsCurrentScreen(self, 0x82, 0x636EB8, 0x6C) ||
+            Field<int>(self, 0x6C) != 0 || !NativeReady(self))
+            return;
+        void* data = Field<void*>(self, 0x60);
+        void* textbox = data ? Field<void*>(data, 0x10) : nullptr;
+        if (!textbox)
+            return;
+        const char* name = Field<const char*>(textbox, 0x22C);
+        if (!name || !*name)
+        {
+            const char* configured = HookConfig::GetString("SpyNode", "Nickname", "");
+            if (!configured || !*configured || strlen(configured) > 16)
+                return; // allow manual nickname entry
+            for (const char* p = configured; *p; ++p)
+                if (!((*p >= 'A' && *p <= 'Z') || (*p >= 'a' && *p <= 'z') ||
+                    (*p >= '0' && *p <= '9') || *p == '-' || *p == '_'))
+                    return;
+            reinterpret_cast<void(__thiscall*)(void*, const char*)>(0x44D8B0)(textbox, configured);
+        }
+        nicknameAttempted = true;
+        navigationBusy = true;
+        hook_output("[SpyNode] Auto navigation: submitting multiplayer nickname.");
+        Confirm(self);
+        navigationBusy = false;
+    }
+
+    bool CheckPointer(unsigned int address, unsigned int expected)
+    {
+        unsigned int actual = 0;
+        SIZE_T read = 0;
+        return ReadProcessMemory(GetCurrentProcess(), reinterpret_cast<const void*>(address),
+            &actual, sizeof(actual), &read) && read == sizeof(actual) && actual == expected;
+    }
+
+    void InstallAutoNavigation()
+    {
+        // Validate original virtual update and event pointers before changing any.
+        if (!CheckPointer(0x6330B4, 0x42AA00) || !CheckPointer(0x6330AC, 0x42AC20) ||
+            !CheckPointer(0x636ED4, 0x43D130) || !CheckPointer(0x636ECC, 0x43CFA0) ||
+            !CheckPointer(0x637944, 0x440A50) || !CheckPointer(0x63793C, 0x441110))
+        {
+            hook_output("[SpyNode] Auto navigation skipped: incompatible frontend.");
+            return;
+        }
+        autoProfile = HookConfig::GetBool("SpyNode", "AutoSelectProfile", false);
+        InstallVTableHook("SpyNodeMainMenu", &UpdateMainMenu, { 0x6330B4 });
+        InstallVTableHook("SpyNodeNetworkName", &UpdateNetworkName, { 0x636ED4 });
+        if (autoProfile)
+            InstallVTableHook("SpyNodeProfile", &UpdateProfile, { 0x637944 });
+        hook_output("[SpyNode] Auto navigation installed; automatic profile selection %s.",
+            autoProfile ? "enabled" : "disabled");
+    }
+
     bool HasExpectedUpdateCall()
     {
         const unsigned char expected[] = { 0xE8, 0x65, 0xF1, 0xFF, 0xFF };
@@ -195,6 +398,8 @@ void OpenSpyHandler::Install()
                 {
                     InstallCallback("SpyNodeAutoSelect", &UpdateLobbySelection, { cb::call(0x437C76) });
                     autoSelectEnabled = true;
+                    if (HookConfig::GetBool("SpyNode", "AutoNavigate", false))
+                        InstallAutoNavigation();
                 }
                 else
                     hook_output("[SpyNode] Auto-selection skipped: unsupported executable call site.");
