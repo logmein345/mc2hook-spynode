@@ -613,6 +613,15 @@ namespace
     void __fastcall QueueSearchAfterLogin(void* frontend, void*)
     {
         bool prepared = false;
+        const bool sameFrontend = frontend && frontend == *reinterpret_cast<void**>(0x6957A8);
+        hook_output("[SpyNode] v8 direct entry: enabled=%d navigation=%d connectAttempted=%d searchAttempted=%d submitAttempted=%d successObject=%p connected=%d frontend=%p sameFrontend=%d",
+            int(fastDirectSearch), int(NavigationRequested()), int(connectAttempted),
+            int(searchMenuAttempted), int(submitAttempted), successfulExitAnimation,
+            int(*reinterpret_cast<unsigned char*>(0x6956F8)), frontend, int(sameFrontend));
+        if (sameFrontend)
+            hook_output("[SpyNode] v8 frontend: queueField=%d screen=%X",
+                Field<int>(frontend, 0x4C),
+                reinterpret_cast<int(__thiscall*)(void*)>(0x41D740)(frontend));
         if (fastDirectSearch && NavigationRequested() && connectAttempted &&
             !searchMenuAttempted && !submitAttempted && successfulExitAnimation &&
             *reinterpret_cast<unsigned char*>(0x6956F8) &&
@@ -623,19 +632,27 @@ namespace
             void* groups = Field<void*>(frontend, 4);
             void* menu = groups ? Field<void*>(groups, 0x40) : nullptr;
             void* login = groups ? Field<void*>(groups, 0x60) : nullptr;
+            hook_output("[SpyNode] v8 objects: groups=%p menu=%p login=%p menuTable=%X menuState=%d loginState=%d successMatch=%d",
+                groups, menu, login, menu ? Field<unsigned int>(menu, 0) : 0u,
+                menu ? Field<int>(menu, 0x80) : -1, login ? Field<int>(login, 0x60) : -1,
+                int(login && static_cast<unsigned char*>(login) + 0xDC == successfulExitAnimation));
             if (menu && login && Field<unsigned int>(menu, 0) == 0x633098 &&
                 Field<int>(menu, 0x80) == 0 &&
                 Field<int>(login, 0x60) == 7 &&
                 static_cast<unsigned char*>(login) + 0xDC == successfulExitAnimation)
             {
                 navigationBusy = true;
-                prepared = SetMenuChoice(menu, 0x662410, 2) &&
-                    SetMenuChoice(menu, 0x662450, 1) &&
-                    SetMenuChoice(menu, 0x662458, 5) &&
-                    TryFastSearch(menu, false);
+                const bool mainOK = SetMenuChoice(menu, 0x662410, 2);
+                const bool networkOK = mainOK && SetMenuChoice(menu, 0x662450, 1);
+                const bool roleOK = networkOK && SetMenuChoice(menu, 0x662458, 5);
+                prepared = roleOK && TryFastSearch(menu, false);
+                hook_output("[SpyNode] v8 preparation: main=%d network=%d role=%d search=%d",
+                    int(mainOK), int(networkOK), int(roleOK), int(prepared));
                 navigationBusy = false;
             }
         }
+        if (!prepared)
+            hook_output("[SpyNode] v8 direct search not prepared; retaining native pop and fallback.");
         // Always retain the original login pop, including cancellation.
         reinterpret_cast<void(__thiscall*)(void*)>(0x41D730)(frontend);
         if (prepared)
@@ -661,7 +678,7 @@ namespace
             return;
         }
         InstallCallback("SpyNodeDirectSearch", &QueueSearchAfterLogin, {cb::call(0x43E0A5)});
-        hook_output("[SpyNode] FastJoin v7 queued search experiment installed.");
+        hook_output("[SpyNode] FastJoin v8 direct search diagnostics installed.");
     }
 
     void InstallLoginTiming()
