@@ -44,3 +44,7 @@ Static analysis of the operator-provided executable (SHA-256 058610949fa7edb7106
 Test plan: compare unmodified search, valid startup name, invalid startup name, no results, multiple results, a password-protected result and a normal manual join. Record whether the log contains the SpyNode search message and the expected lobby appears. Do not use -netjoin, which entered the LAN-oriented state during operator testing.
 
 Remaining work: identify safe frontend navigation and session selection, resolve an opaque lobby ID via a trusted SpyNode endpoint, register an explicitly installed Windows URL handler and only expose a website join button once the full flow is verified. No browser protocol is registered by this build.
+
+### Frontend navigation diagnostics
+
+For an opt-in diagnostic run toward fully automatic joining, add `TraceFrontend=1` to the existing `[SpyNode]` section and enable `EnableLogFile=1` in `[Debug]`. Launch with the normal `-spynodejoin "Test Lobby"` command and manually select your profile, enter Internet multiplayer, search and join an active lobby. Send the resulting am2hook.log to the developer (review it for private details before sharing). The trace records native frontend transition numbers and call sites only; it does not record typed credentials or automate any action. All 27 call instructions are checked before installation. The trace is off by default. No automatic profile selection or lobby joining is claimed in this diagnostic build.
