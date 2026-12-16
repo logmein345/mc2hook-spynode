@@ -512,6 +512,84 @@ namespace
             &actual, sizeof(actual), &read) && read == sizeof(actual) && actual == expected;
     }
 
+    // Diagnostic only: retain all original return values and state changes.
+    // 446260 tests animation state (1/2), not a network timeout.
+    bool preWaitSeen = false, preWaitDone = false;
+    bool postWaitSeen = false, postWaitDone = false;
+    bool LoginTimingActive()
+    {
+        return fastJoin && !autoSelectConsumed && datArgParser::Get("spynodejoin");
+    }
+
+    int __fastcall TraceLoginPreWait(void* self, void*)
+    {
+        const int active = reinterpret_cast<int(__thiscall*)(void*)>(0x446260)(self);
+        if (LoginTimingActive())
+        {
+            if (!preWaitSeen) { preWaitSeen = true; JoinTiming("login pre-animation first poll"); }
+            if (!active && !preWaitDone) { preWaitDone = true; JoinTiming("login pre-animation complete"); }
+        }
+        return active;
+    }
+
+    int __cdecl TraceNativeLogin(const wchar_t* nickname)
+    {
+        const bool trace = LoginTimingActive();
+        if (trace) JoinTiming("native network login entered");
+        const int result = reinterpret_cast<int(__cdecl*)(const wchar_t*)>(0x418280)(nickname);
+        if (trace)
+        {
+            JoinTiming("native network login returned");
+            hook_output("[SpyNode] Login status: connected=%u, status=%d",
+                static_cast<unsigned int>(*reinterpret_cast<unsigned char*>(0x6956F8)),
+                *reinterpret_cast<int*>(0x695708));
+        }
+        return result;
+    }
+
+    void __fastcall TraceLoginReady(void* self, void*)
+    {
+        if (LoginTimingActive()) JoinTiming("network ready; starting native exit animation");
+        reinterpret_cast<void(__thiscall*)(void*)>(0x43D6E0)(self);
+    }
+
+    int __fastcall TraceLoginPostWait(void* self, void*)
+    {
+        const int active = reinterpret_cast<int(__thiscall*)(void*)>(0x446260)(self);
+        if (LoginTimingActive())
+        {
+            if (!postWaitSeen) { postWaitSeen = true; JoinTiming("login post-animation first poll"); }
+            if (!active && !postWaitDone) { postWaitDone = true; JoinTiming("login post-animation complete"); }
+        }
+        return active;
+    }
+
+    void InstallLoginTiming()
+    {
+        const unsigned int sites[] = {0x43DF79, 0x43DFE2, 0x43E080, 0x43E091};
+        const unsigned int targets[] = {0x446260, 0x418280, 0x43D6E0, 0x446260};
+        for (int i = 0; i < 4; ++i)
+        {
+            unsigned char expected[5] = {0xE8};
+            const int displacement = static_cast<int>(targets[i]) - static_cast<int>(sites[i] + 5);
+            memcpy(expected + 1, &displacement, sizeof(displacement));
+            unsigned char actual[5]{};
+            SIZE_T read = 0;
+            if (!ReadProcessMemory(GetCurrentProcess(), reinterpret_cast<const void*>(sites[i]),
+                actual, sizeof(actual), &read) || read != sizeof(actual) ||
+                memcmp(actual, expected, sizeof(expected)) != 0)
+            {
+                hook_output("[SpyNode] Login timing skipped: incompatible call %08X", sites[i]);
+                return;
+            }
+        }
+        InstallCallback("SpyNodeLoginPreWait", &TraceLoginPreWait, {cb::call(0x43DF79)});
+        InstallCallback("SpyNodeNativeLoginTiming", &TraceNativeLogin, {cb::call(0x43DFE2)});
+        InstallCallback("SpyNodeLoginReadyTiming", &TraceLoginReady, {cb::call(0x43E080)});
+        InstallCallback("SpyNodeLoginPostWait", &TraceLoginPostWait, {cb::call(0x43E091)});
+        hook_output("[SpyNode] FastJoin v4 login diagnostics installed.");
+    }
+
     void InstallAutoNavigation()
     {
         // Validate original virtual update and event pointers before changing any.
@@ -525,6 +603,8 @@ namespace
         autoProfile = HookConfig::GetBool("SpyNode", "AutoSelectProfile", false);
         fastJoin = HookConfig::GetBool("SpyNode", "FastJoin", false);
         fastEarlyLogin = fastJoin && HookConfig::GetBool("SpyNode", "FastJoinEarlyLogin", false);
+        if (fastJoin && HookConfig::GetBool("SpyNode", "FastJoinLoginTiming", false))
+            InstallLoginTiming();
         if (fastJoin)
             hook_output("[SpyNode] FastJoin enabled; early login %s.", fastEarlyLogin ? "enabled" : "disabled");
         InstallVTableHook("SpyNodeMainMenu", &UpdateMainMenu, { 0x6330B4 });
