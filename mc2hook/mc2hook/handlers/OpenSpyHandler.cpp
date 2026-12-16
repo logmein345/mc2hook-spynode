@@ -27,6 +27,15 @@ namespace
         return true;
     }
 
+    // Monotonic elapsed time since hook installation, not process creation.
+    ULONGLONG joinStart = 0;
+    void JoinTiming(const char* stage)
+    {
+        if (joinStart && datArgParser::Get("spynodejoin"))
+            hook_output("[SpyNode] Join timing: %s +%llu ms", stage,
+                static_cast<unsigned long long>(GetTickCount64() - joinStart));
+    }
+
     bool autoSelectEnabled = false;
     bool searchPending = false;
     bool autoSelectConsumed = false;
@@ -43,6 +52,7 @@ namespace
                 searchPending = true;
             }
             hook_output("[SpyNode] Using startup lobby name for native Internet search.");
+            if (!autoSelectConsumed) JoinTiming("search requested");
             return hook::StaticThunk<0x418470>::Call<int>(static_cast<const wchar_t*>(name));
         }
         if (datArgParser::Get("spynodejoin"))
@@ -59,6 +69,10 @@ namespace
             const auto caller = reinterpret_cast<uintptr_t>(_ReturnAddress()) - 5;
             hook_output("[SpyNode] Frontend transition: screen=%d (0x%X), call=%08X",
                 screen, static_cast<unsigned int>(screen), static_cast<unsigned int>(caller));
+            if (screen == 0x14) JoinTiming("profile screen queued");
+            if (screen == 0x1E) JoinTiming("main menu queued");
+            if (screen == 0x64) JoinTiming("login queued");
+            if (screen == 0x32 && autoSelectConsumed) JoinTiming("lobby screen queued");
         }
         reinterpret_cast<void(__thiscall*)(void*, int)>(0x41D6B0)(self, screen);
     }
@@ -144,6 +158,7 @@ namespace
             return;
         }
         hook_output("[SpyNode] Selecting unique exact lobby match, index=%d.", match);
+        JoinTiming("unique match selected");
         // Same native selection handler used for manual selection, including its
         // connection checks and asynchronous session setup.
         reinterpret_cast<void(__thiscall*)(void*, int)>(0x4365B0)(self, match);
@@ -152,6 +167,8 @@ namespace
     // The original frontend update and confirmation event are reused; only the
     // current, recognized screen is eligible for an automated action.
     bool fastJoin = false;
+    bool fastEarlyLogin = false;
+    bool earlyLoginAttempted = false;
     bool autoProfile = false;
     bool profileAttempted = false;
     bool connectAttempted = false;
@@ -286,6 +303,7 @@ namespace
         if (!ok)
             return false;
         hook_output("[SpyNode] FastJoin: skipping host name dialog; entering native specific search.");
+        JoinTiming("connected; specific search queued");
         reinterpret_cast<void(__thiscall*)(void*, int)>(0x41D6B0)(frontend, 0x3C);
         return true;
     }
@@ -294,7 +312,7 @@ namespace
     // The ordinary nickname confirmation stores the wide name via 53E040
     // before queueing the same screen 64. Leave special online-service
     // initialization to the original nickname screen.
-    bool TryFastLogin(void* self)
+    bool PrepareFastLogin(void* self)
     {
         void* network = *reinterpret_cast<void**>(0x692EB4);
         if (!network || (Field<unsigned char>(network, 0x1CF8) &&
@@ -334,8 +352,40 @@ namespace
         reinterpret_cast<void(__thiscall*)(void*, const wchar_t*)>(0x53E040)(
             reinterpret_cast<void*>(0x6C2C70), name);
         nicknameAttempted = true;
+        return true;
+    }
+
+    bool TryFastLogin(void* self)
+    {
+        if (!PrepareFastLogin(self))
+            return false;
         hook_output("[SpyNode] FastJoin v2: bypassing nickname screen via native Internet login.");
+        JoinTiming("native login submitted");
         Confirm(self);
+        return true;
+    }
+
+    // The native role-1 branch at 42B375 only queues screen 64.
+    // Keep the main menu beneath login on the native screen stack: login
+    // completes with a pop (41D730), and the existing search hook needs it.
+    // Do this only after the real main-menu update has run, not while the
+    // profile screen is still active or its save operation is outstanding.
+    bool TryEarlyLogin(void* self)
+    {
+        if (!Field<void*>(self, 0x60) || !Field<void*>(self, 0x50))
+            return false;
+        void* frontend = *reinterpret_cast<void**>(0x6957A8);
+        void* groups = frontend ? Field<void*>(frontend, 4) : nullptr;
+        if (!groups || !*reinterpret_cast<void**>(0x692EB4))
+            return false;
+        if (!SetMenuChoice(self, 0x662410, 2) ||
+            !SetMenuChoice(self, 0x662450, 1) ||
+            !PrepareFastLogin(self))
+            return false;
+        connectAttempted = true;
+        hook_output("[SpyNode] FastJoin v3: queuing Internet login directly from main menu.");
+        JoinTiming("early login queued");
+        reinterpret_cast<void(__thiscall*)(void*, int)>(0x41D6B0)(frontend, 0x64);
         return true;
     }
 
@@ -349,6 +399,17 @@ namespace
         const bool connected = *reinterpret_cast<unsigned char*>(0x6956F8) != 0;
         if (state == 0)
         {
+            if (!connected && fastJoin && fastEarlyLogin &&
+                !connectAttempted && !earlyLoginAttempted)
+            {
+                earlyLoginAttempted = true;
+                navigationBusy = true;
+                const bool started = TryEarlyLogin(self);
+                navigationBusy = false;
+                if (started)
+                    return;
+                hook_output("[SpyNode] FastJoin v3: early prerequisites unavailable; using v2.");
+            }
             // The ordinary menu button is deliberately disabled by the game
             // while the host-name dialog is open. Only require it here.
             if (!NativeReady(self))
@@ -463,8 +524,9 @@ namespace
         }
         autoProfile = HookConfig::GetBool("SpyNode", "AutoSelectProfile", false);
         fastJoin = HookConfig::GetBool("SpyNode", "FastJoin", false);
+        fastEarlyLogin = fastJoin && HookConfig::GetBool("SpyNode", "FastJoinEarlyLogin", false);
         if (fastJoin)
-            hook_output("[SpyNode] FastJoin experimental host dialog bypass enabled.");
+            hook_output("[SpyNode] FastJoin enabled; early login %s.", fastEarlyLogin ? "enabled" : "disabled");
         InstallVTableHook("SpyNodeMainMenu", &UpdateMainMenu, { 0x6330B4 });
         InstallVTableHook("SpyNodeNetworkName", &UpdateNetworkName, { 0x636ED4 });
         if (autoProfile)
@@ -497,6 +559,7 @@ namespace
 
 void OpenSpyHandler::Install()
 {
+    joinStart = GetTickCount64();
     // Preserve upstream defaults unless the player opts into SpyNode.
     const bool useSpyNode = HookConfig::GetBool("SpyNode", "Enabled", false);
     const char* domain = useSpyNode ? "spynode.net" : "openspy.net";
