@@ -520,6 +520,8 @@ namespace
     bool preWaitSeen = false, preWaitDone = false;
     bool postWaitSeen = false, postWaitDone = false;
     void* successfulExitAnimation = nullptr;
+    void* successfulLoginObject = nullptr;
+    bool successfulExitPoll = false;
     bool LoginTimingActive()
     {
         return fastJoin && !autoSelectConsumed && datArgParser::Get("spynodejoin");
@@ -579,6 +581,8 @@ namespace
         if (LoginTimingActive())
         {
             JoinTiming("network ready; starting native exit animation");
+            successfulLoginObject = self;
+            successfulExitPoll = false;
             successfulExitAnimation = static_cast<unsigned char*>(self) + 0xDC;
         }
         reinterpret_cast<void(__thiscall*)(void*)>(0x43D6E0)(self);
@@ -598,6 +602,10 @@ namespace
             FinishLoginAnimation(self, 1))
             JoinTiming("post-login animation accelerated");
         const int active = reinterpret_cast<int(__thiscall*)(void*)>(0x446260)(self);
+        // Only retain the successful login object for the immediately ensuing pop.
+        successfulExitPoll = LoginTimingActive() && successfulLoginObject &&
+            self == successfulExitAnimation && !active &&
+            *reinterpret_cast<unsigned char*>(0x6956F8);
         if (LoginTimingActive())
         {
             if (!postWaitSeen) { postWaitSeen = true; JoinTiming("login post-animation first poll"); }
@@ -614,12 +622,12 @@ namespace
     {
         bool prepared = false;
         const bool sameFrontend = frontend && frontend == *reinterpret_cast<void**>(0x6957A8);
-        hook_output("[SpyNode] v8 direct entry: enabled=%d navigation=%d connectAttempted=%d searchAttempted=%d submitAttempted=%d successObject=%p connected=%d frontend=%p sameFrontend=%d",
+        hook_output("[SpyNode] v9 direct entry: enabled=%d navigation=%d connectAttempted=%d searchAttempted=%d submitAttempted=%d successObject=%p connected=%d frontend=%p sameFrontend=%d",
             int(fastDirectSearch), int(NavigationRequested()), int(connectAttempted),
             int(searchMenuAttempted), int(submitAttempted), successfulExitAnimation,
             int(*reinterpret_cast<unsigned char*>(0x6956F8)), frontend, int(sameFrontend));
         if (sameFrontend)
-            hook_output("[SpyNode] v8 frontend: queueField=%d screen=%X",
+            hook_output("[SpyNode] v9 frontend: queueField=%d screen=%X",
                 Field<int>(frontend, 0x4C),
                 reinterpret_cast<int(__thiscall*)(void*)>(0x41D740)(frontend));
         if (fastDirectSearch && NavigationRequested() && connectAttempted &&
@@ -631,8 +639,10 @@ namespace
         {
             void* groups = Field<void*>(frontend, 4);
             void* menu = groups ? Field<void*>(groups, 0x40) : nullptr;
-            void* login = groups ? Field<void*>(groups, 0x60) : nullptr;
-            hook_output("[SpyNode] v8 objects: groups=%p menu=%p login=%p menuTable=%X menuState=%d loginState=%d successMatch=%d",
+            // The group at +60 was not the object that executed the success callback.
+            // Only use the captured object after its own completed exit poll.
+            void* login = successfulExitPoll ? successfulLoginObject : nullptr;
+            hook_output("[SpyNode] v9 objects: groups=%p menu=%p login=%p menuTable=%X menuState=%d loginState=%d successMatch=%d",
                 groups, menu, login, menu ? Field<unsigned int>(menu, 0) : 0u,
                 menu ? Field<int>(menu, 0x80) : -1, login ? Field<int>(login, 0x60) : -1,
                 int(login && static_cast<unsigned char*>(login) + 0xDC == successfulExitAnimation));
@@ -646,20 +656,24 @@ namespace
                 const bool networkOK = mainOK && SetMenuChoice(menu, 0x662450, 1);
                 const bool roleOK = networkOK && SetMenuChoice(menu, 0x662458, 5);
                 prepared = roleOK && TryFastSearch(menu, false);
-                hook_output("[SpyNode] v8 preparation: main=%d network=%d role=%d search=%d",
+                hook_output("[SpyNode] v9 preparation: main=%d network=%d role=%d search=%d",
                     int(mainOK), int(networkOK), int(roleOK), int(prepared));
                 navigationBusy = false;
             }
         }
         if (!prepared)
-            hook_output("[SpyNode] v8 direct search not prepared; retaining native pop and fallback.");
+            hook_output("[SpyNode] v9 direct search not prepared; retaining native pop and fallback.");
+        // Consume the captured pointer before the native pop can release the object.
+        successfulExitPoll = false;
+        successfulLoginObject = nullptr;
+        successfulExitAnimation = nullptr;
         // Always retain the original login pop, including cancellation.
         reinterpret_cast<void(__thiscall*)(void*)>(0x41D730)(frontend);
         if (prepared)
         {
             searchMenuAttempted = true;
             submitAttempted = true;
-            hook_output("[SpyNode] FastJoin v7: queued lobby search immediately after native login pop.");
+            hook_output("[SpyNode] FastJoin v9: queued lobby search immediately after native login pop.");
             JoinTiming("connected; specific search queued");
             reinterpret_cast<void(__thiscall*)(void*, int)>(0x41D6B0)(frontend, 0x3C);
         }
@@ -678,7 +692,7 @@ namespace
             return;
         }
         InstallCallback("SpyNodeDirectSearch", &QueueSearchAfterLogin, {cb::call(0x43E0A5)});
-        hook_output("[SpyNode] FastJoin v8 direct search diagnostics installed.");
+        hook_output("[SpyNode] FastJoin v9 captured login object experiment installed.");
     }
 
     void InstallLoginTiming()
