@@ -73,3 +73,7 @@ spynode://join/mclub2pc/SpyNode%20QR2%20Test
 Replace the name with an active lobby name, percent-encoding spaces. Accept the launcher confirmation. The browser may also request permission to open the application. The launcher invokes only mc2.exe in its own installation folder, without a shell. It accepts ASCII letters, digits, spaces and hyphens (1–32 characters, no leading or trailing spaces). It does not change the INI or download anything. Windows SmartScreen may still warn about unsigned executables.
 
 The launcher parser self-tests run in CI; registration and browser-to-game behavior require Windows runtime testing.
+
+### Experimental FastJoin (test branch only)
+
+Keep the existing SpyNode automatic navigation options enabled and add `FastJoin=1` to [SpyNode]. This initial test skips the host-name dialog after native Internet login has completed. It sets the same hostname variable and specific-search flag as the native submit handler (0x42AD0C–0x42ADBA), then queues the native lobby list. It does not call -netjoin, skip profile or login initialization, or bypass NAT negotiation. If prerequisites are missing before the screen transition it uses the original auto-navigation path. If the experimental transition fails after it is queued, restart with FastJoin=0. Test with the same exact lobby name and compare the am2hook.log trace and elapsed time. No runtime verification yet.

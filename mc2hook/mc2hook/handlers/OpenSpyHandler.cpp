@@ -151,6 +151,7 @@ namespace
 
     // The original frontend update and confirmation event are reused; only the
     // current, recognized screen is eligible for an automated action.
+    bool fastJoin = false;
     bool autoProfile = false;
     bool profileAttempted = false;
     bool connectAttempted = false;
@@ -244,6 +245,51 @@ namespace
         navigationBusy = false;
     }
 
+    // The native hostname submit handler (42AD0C..42ADBA) sets the
+    // frontend hostname variable, sets specific-search mode at +EC and
+    // queues screen 3C. Skip opening the dialog, including its balanced
+    // 4355F0 modal activation/deactivation calls. Keep native login and
+    // the list's own asynchronous search and connection routines.
+    bool TryFastSearch(void* self)
+    {
+        void* frontend = *reinterpret_cast<void**>(0x6957A8);
+        void* groups = frontend ? Field<void*>(frontend, 4) : nullptr;
+        if (!groups || !Field<void*>(groups, 0x58) ||
+            !*reinterpret_cast<void**>(0x695710))
+            return false;
+        wchar_t name[33]{};
+        if (!ReadLobbyName(name))
+            return false;
+        char narrow[33]{};
+        for (size_t i = 0; name[i]; ++i)
+            narrow[i] = static_cast<char>(name[i]);
+
+        void* list = nullptr;
+        reinterpret_cast<void**(__thiscall*)(void*, void**)>(0x4255A0)(frontend, &list);
+        if (!list)
+            return false;
+        void* variable = nullptr;
+        reinterpret_cast<void**(__thiscall*)(void*, void**, const char*)>(
+            0x4633C0)(self, &variable, *reinterpret_cast<const char**>(0x662490));
+        if (!variable)
+        {
+            reinterpret_cast<void(__thiscall*)(void*)>(Field<unsigned int*>(list, 0)[3])(list);
+            return false;
+        }
+        reinterpret_cast<void(__thiscall*)(void*, const char*)>(0x55EEE0)(variable, narrow);
+        const char* stored = reinterpret_cast<const char*(__thiscall*)(void*)>(0x55E940)(variable);
+        const bool ok = stored && strcmp(stored, narrow) == 0;
+        reinterpret_cast<void(__thiscall*)(void*)>(Field<unsigned int*>(variable, 0)[3])(variable);
+        if (ok)
+            Field<unsigned char>(list, 0xEC) = 1;
+        reinterpret_cast<void(__thiscall*)(void*)>(Field<unsigned int*>(list, 0)[3])(list);
+        if (!ok)
+            return false;
+        hook_output("[SpyNode] FastJoin: skipping host name dialog; entering native specific search.");
+        reinterpret_cast<void(__thiscall*)(void*, int)>(0x41D6B0)(frontend, 0x3C);
+        return true;
+    }
+
     void __fastcall UpdateMainMenu(void* self, void*)
     {
         reinterpret_cast<void(__thiscall*)(void*)>(0x42AA00)(self);
@@ -269,8 +315,15 @@ namespace
                 SetMenuChoice(self, 0x662450, 1) &&
                 SetMenuChoice(self, 0x662458, connected ? 5 : 0))
             {
-                hook_output("[SpyNode] Auto navigation: %s.", connected ? "specific game" : "Internet connection");
-                Confirm(self);
+                if (connected && fastJoin && TryFastSearch(self))
+                    submitAttempted = true;
+                else
+                {
+                    if (connected && fastJoin)
+                        hook_output("[SpyNode] FastJoin prerequisites unavailable; using normal dialog.");
+                    hook_output("[SpyNode] Auto navigation: %s.", connected ? "specific game" : "Internet connection");
+                    Confirm(self);
+                }
             }
             else
                 hook_output("[SpyNode] Menu variable unavailable; use manual navigation.");
@@ -356,6 +409,9 @@ namespace
             return;
         }
         autoProfile = HookConfig::GetBool("SpyNode", "AutoSelectProfile", false);
+        fastJoin = HookConfig::GetBool("SpyNode", "FastJoin", false);
+        if (fastJoin)
+            hook_output("[SpyNode] FastJoin experimental host dialog bypass enabled.");
         InstallVTableHook("SpyNodeMainMenu", &UpdateMainMenu, { 0x6330B4 });
         InstallVTableHook("SpyNodeNetworkName", &UpdateNetworkName, { 0x636ED4 });
         if (autoProfile)
