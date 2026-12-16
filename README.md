@@ -93,3 +93,7 @@ Add FastJoinLoginTiming=1 with FastJoin=1 and optionally FastJoinEarlyLogin=1. T
 ### FastJoin v5 (experimental)
 
 Set FastJoinLoginAnimations=1 to attempt acceleration of the two local login animations. The original animation update at 446390 is used to complete each animation after adjusting its start time; the network state and native success/pop path are unchanged. Only a confirmed successful login's exit animation is eligible. The two career/main-menu transitions remain unchanged for this test. Set FastJoinLoginAnimations=0 to restore v4 behavior. Compare timings from the same lobby and verify normal multiplayer operation. No runtime validation yet.
+
+### FastJoin v6 (experimental)
+
+Use the v5 INI settings unchanged. The native success handler at 43D757 invokes 446290 on login+DC, initializing animation state 1, not 2. Correct the post-login guard and attempt completion immediately after native success setup, with the existing successful-object and connected-state checks. Preserve the normal pop and main-menu stack for this test; direct replacement of the login screen needs separate stack-lifecycle verification. Compare timing entries and verify multiplayer interaction. Set FastJoinLoginAnimations=0 to restore the v4 animation behavior.
