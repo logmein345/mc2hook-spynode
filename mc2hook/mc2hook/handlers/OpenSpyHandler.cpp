@@ -290,6 +290,55 @@ namespace
         return true;
     }
 
+    // InternetRoleVar=1 is the game's own direct login route (42B375).
+    // The ordinary nickname confirmation stores the wide name via 53E040
+    // before queueing the same screen 64. Leave special online-service
+    // initialization to the original nickname screen.
+    bool TryFastLogin(void* self)
+    {
+        void* network = *reinterpret_cast<void**>(0x692EB4);
+        if (!network || (Field<unsigned char>(network, 0x1CF8) &&
+            (!*reinterpret_cast<void**>(0x6C3898) ||
+             hook::StaticThunk<0x405C00>::Call<int>())))
+            return false;
+        wchar_t name[17]{};
+        // Saved multiplayer nickname, as read by native 4180A0.
+        const wchar_t* saved = reinterpret_cast<const wchar_t*>(0x6C2E4A);
+        const char* configured = HookConfig::GetString("SpyNode", "Nickname", "");
+        size_t n = 0;
+        if (configured && *configured)
+        {
+            for (; n < 16 && configured[n]; ++n)
+                name[n] = static_cast<unsigned char>(configured[n]);
+            if (configured[n])
+                return false;
+        }
+        else
+        {
+            for (; n < 16 && saved[n]; ++n)
+                name[n] = saved[n];
+            if (saved[n])
+                return false;
+        }
+        if (!n)
+            return false;
+        for (size_t i = 0; i < n; ++i)
+        {
+            const wchar_t ch = name[i];
+            if (!((ch >= L'A' && ch <= L'Z') || (ch >= L'a' && ch <= L'z') ||
+                  (ch >= L'0' && ch <= L'9') || ch == L'-' || ch == L'_'))
+                return false;
+        }
+        if (!SetMenuChoice(self, 0x662458, 1))
+            return false;
+        reinterpret_cast<void(__thiscall*)(void*, const wchar_t*)>(0x53E040)(
+            reinterpret_cast<void*>(0x6C2C70), name);
+        nicknameAttempted = true;
+        hook_output("[SpyNode] FastJoin v2: bypassing nickname screen via native Internet login.");
+        Confirm(self);
+        return true;
+    }
+
     void __fastcall UpdateMainMenu(void* self, void*)
     {
         reinterpret_cast<void(__thiscall*)(void*)>(0x42AA00)(self);
@@ -315,7 +364,11 @@ namespace
                 SetMenuChoice(self, 0x662450, 1) &&
                 SetMenuChoice(self, 0x662458, connected ? 5 : 0))
             {
-                if (connected && fastJoin && TryFastSearch(self))
+                if (!connected && fastJoin && TryFastLogin(self))
+                {
+                    // The native login screen owns asynchronous initialization.
+                }
+                else if (connected && fastJoin && TryFastSearch(self))
                     submitAttempted = true;
                 else
                 {
@@ -455,18 +508,19 @@ void OpenSpyHandler::Install()
     if (useSpyNode && HookConfig::GetBool("SpyNode", "TraceFrontend", false))
         InstallFrontendTrace();
 
-    if (useSpyNode && HookConfig::GetBool("SpyNode", "ExperimentalLobbySearch", false))
+    const bool fastJoinRequested = useSpyNode && HookConfig::GetBool("SpyNode", "FastJoin", false);
+    if (useSpyNode && (fastJoinRequested || HookConfig::GetBool("SpyNode", "ExperimentalLobbySearch", false)))
     {
         if (HasExpectedSearchCall())
         {
             InstallCallback("SpyNodeLobbySearch", &SearchSpecificLobby, { cb::call(0x4372F8) });
-            if (HookConfig::GetBool("SpyNode", "ExperimentalAutoSelect", false))
+            if (fastJoinRequested || HookConfig::GetBool("SpyNode", "ExperimentalAutoSelect", false))
             {
                 if (HasExpectedUpdateCall())
                 {
                     InstallCallback("SpyNodeAutoSelect", &UpdateLobbySelection, { cb::call(0x437C76) });
                     autoSelectEnabled = true;
-                    if (HookConfig::GetBool("SpyNode", "AutoNavigate", false))
+                    if (fastJoinRequested || HookConfig::GetBool("SpyNode", "AutoNavigate", false))
                         InstallAutoNavigation();
                 }
                 else
