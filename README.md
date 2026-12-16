@@ -56,3 +56,17 @@ Add `ExperimentalAutoSelect=1` to the existing SpyNode section (alongside Enable
 ### Experimental automatic navigation
 
 With the previous experimental search and selection options enabled, set `AutoNavigate=1` in [SpyNode]. Keep `AutoSelectProfile=0` (default) to manually choose your save profile; set it to 1 to confirm an already highlighted existing save profile only (not necessarily the last used profile). The experimental navigation uses the native menu events, not timed keyboard input. If the multiplayer name field is blank you may need to enter your nickname; optionally set `Nickname=YourName` (1–16 ASCII letters, digits, underscores or hyphens) in [SpyNode]. The game retains control of login and error screens. If any step fails, use the normal UI or disable AutoNavigate. Without a valid -spynodejoin argument no automatic navigation occurs. This prototype requires runtime testing; the existing manual search/auto-selection path remains available.
+
+
+### Joining from a web link (experimental)
+
+Extract SpyNodeJoin.exe and Register-SpyNode.ps1 from the build artifact alongside mc2.exe and the compatible SpyNode dinput8.dll. Enable the previously documented SpyNode search, auto-selection and navigation options in mc2hook.ini. In PowerShell in the game directory, inspect the registration script and run:
+
+```powershell
+.\Register-SpyNode.ps1
+Start-Process 'spynode://join/mclub2pc/Test%20Lobby'
+```
+
+Replace Test%20Lobby with the exact active lobby name, percent-encoding spaces. Accept the launcher confirmation. The browser may also request permission to open the application. The launcher invokes only mc2.exe in its own installation folder, without a shell. It accepts the same ASCII letters, digits, spaces and hyphens (1–32 characters, no leading or trailing spaces) as the hook. It does not change the INI, download anything, or request administrator privileges. Registration is per Windows user; it refuses to overwrite another installation's handler. To remove it, run ` .\Register-SpyNode.ps1 -Unregister `. If PowerShell execution policy blocks the script, inspect it and follow your local policy; do not disable policy globally.
+
+This adds the Windows side only; no website or Discord changes yet. The native hook retains its existing matching and profile-selection behavior. The launcher parser self-tests run in CI; browser-to-game behavior still needs a Windows test.
