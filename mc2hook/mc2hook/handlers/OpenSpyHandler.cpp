@@ -247,14 +247,17 @@ namespace
     void __fastcall UpdateMainMenu(void* self, void*)
     {
         reinterpret_cast<void(__thiscall*)(void*)>(0x42AA00)(self);
-        if (!NavigationRequested() || !IsCurrentScreen(self, 0x1E, 0x633098, 0x40) ||
-            !NativeReady(self))
+        if (!NavigationRequested() || !IsCurrentScreen(self, 0x1E, 0x633098, 0x40))
             return;
 
         const int state = Field<int>(self, 0x80);
         const bool connected = *reinterpret_cast<unsigned char*>(0x6956F8) != 0;
         if (state == 0)
         {
+            // The ordinary menu button is deliberately disabled by the game
+            // while the host-name dialog is open. Only require it here.
+            if (!NativeReady(self))
+                return;
             bool& attempted = connected ? searchMenuAttempted : connectAttempted;
             if (attempted)
                 return;
@@ -277,13 +280,22 @@ namespace
         {
             void* data = Field<void*>(self, 0x60);
             void* textbox = data ? Field<void*>(data, 0x28) : nullptr;
-            if (!textbox)
+            // Native dialog activation (0x44E050) sets byte 0x4F.
+            // Do not use NativeReady here: it tests the disabled main button.
+            if (!textbox || !Field<unsigned char>(textbox, 0x4F) ||
+                !Field<const char*>(textbox, 0x22C) || Field<int>(textbox, 0x68) < 1)
                 return;
             submitAttempted = true;
             navigationBusy = true;
             // The validated full name is substituted by the existing search
             // hook; a single character satisfies the native dialog's input limit.
             reinterpret_cast<void(__thiscall*)(void*, const char*)>(0x44D8B0)(textbox, "A");
+            if (!*Field<const char*>(textbox, 0x22C))
+            {
+                hook_output("[SpyNode] Host name field remained empty; use manual input.");
+                navigationBusy = false;
+                return;
+            }
             hook_output("[SpyNode] Auto navigation: submitting specific game search.");
             // Use the same textbox sender/event as the native dialog handler.
             void* result = nullptr;
