@@ -516,13 +516,37 @@ namespace
     // 446260 tests animation state (1/2), not a network timeout.
     bool preWaitSeen = false, preWaitDone = false;
     bool postWaitSeen = false, postWaitDone = false;
+    void* successfulExitAnimation = nullptr;
     bool LoginTimingActive()
     {
         return fastJoin && !autoSelectConsumed && datArgParser::Get("spynodejoin");
     }
 
+    bool fastLoginAnimations = false;
+    // Native animation update 446390 computes progress from the frontend
+    // clock (8602E0), start (+4), duration (+8), and state (+C).
+    // Advance only this animation's start time, then let the original
+    // update clamp progress and clear the active state itself.
+    bool FinishLoginAnimation(void* animation, int expectedState)
+    {
+        if (!fastLoginAnimations || !LoginTimingActive() || !animation ||
+            !connectAttempted || Field<int>(animation, 0xC) != expectedState)
+            return false;
+        const float now = *reinterpret_cast<float*>(0x8602E0);
+        const float duration = Field<float>(animation, 8);
+        if (!(now >= 0.0f && now < 10000000.0f &&
+            duration > 0.0f && duration < 30.0f))
+            return false;
+        Field<float>(animation, 4) = now - duration - 0.05f;
+        reinterpret_cast<void(__thiscall*)(void*)>(0x446390)(animation);
+        return Field<int>(animation, 0xC) == 0;
+    }
+
     int __fastcall TraceLoginPreWait(void* self, void*)
     {
+        // This call is exclusive to login state 2 (43DF73).
+        if (FinishLoginAnimation(self, 1))
+            JoinTiming("pre-login animation accelerated");
         const int active = reinterpret_cast<int(__thiscall*)(void*)>(0x446260)(self);
         if (LoginTimingActive())
         {
@@ -549,12 +573,22 @@ namespace
 
     void __fastcall TraceLoginReady(void* self, void*)
     {
-        if (LoginTimingActive()) JoinTiming("network ready; starting native exit animation");
+        if (LoginTimingActive())
+        {
+            JoinTiming("network ready; starting native exit animation");
+            successfulExitAnimation = static_cast<unsigned char*>(self) + 0xDC;
+        }
         reinterpret_cast<void(__thiscall*)(void*)>(0x43D6E0)(self);
     }
 
     int __fastcall TraceLoginPostWait(void* self, void*)
     {
+        // Shared with cancellation. Only accelerate the success-state
+        // animation at login+DC, after the native ready handler ran.
+        if (fastLoginAnimations && self == successfulExitAnimation && !postWaitDone &&
+            *reinterpret_cast<unsigned char*>(0x6956F8) &&
+            FinishLoginAnimation(self, 2))
+            JoinTiming("post-login animation accelerated");
         const int active = reinterpret_cast<int(__thiscall*)(void*)>(0x446260)(self);
         if (LoginTimingActive())
         {
@@ -603,7 +637,8 @@ namespace
         autoProfile = HookConfig::GetBool("SpyNode", "AutoSelectProfile", false);
         fastJoin = HookConfig::GetBool("SpyNode", "FastJoin", false);
         fastEarlyLogin = fastJoin && HookConfig::GetBool("SpyNode", "FastJoinEarlyLogin", false);
-        if (fastJoin && HookConfig::GetBool("SpyNode", "FastJoinLoginTiming", false))
+        fastLoginAnimations = fastJoin && HookConfig::GetBool("SpyNode", "FastJoinLoginAnimations", false);
+        if (fastJoin && (fastLoginAnimations || HookConfig::GetBool("SpyNode", "FastJoinLoginTiming", false)))
             InstallLoginTiming();
         if (fastJoin)
             hook_output("[SpyNode] FastJoin enabled; early login %s.", fastEarlyLogin ? "enabled" : "disabled");

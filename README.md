@@ -89,3 +89,7 @@ Set FastJoin=1 and FastJoinEarlyLogin=1 under [SpyNode] to test direct queuing o
 ### FastJoin v4 login diagnostics (experimental)
 
 Add FastJoinLoginTiming=1 with FastJoin=1 and optionally FastJoinEarlyLogin=1. The four checked call sites measure native pre-login animation completion, network login entry/return, the native connected-success path and post-login animation completion. These diagnostics do not alter timers, network state or login behavior. No nickname contents are logged. If the native path uses a different login mechanism or fails, some entries may be absent. Compare the elapsed stages to identify avoidable animation time before attempting acceleration. Based on the v3 test branch; do not merge before runtime validation.
+
+### FastJoin v5 (experimental)
+
+Set FastJoinLoginAnimations=1 to attempt acceleration of the two local login animations. The original animation update at 446390 is used to complete each animation after adjusting its start time; the network state and native success/pop path are unchanged. Only a confirmed successful login's exit animation is eligible. The two career/main-menu transitions remain unchanged for this test. Set FastJoinLoginAnimations=0 to restore v4 behavior. Compare timings from the same lobby and verify normal multiplayer operation. No runtime validation yet.
