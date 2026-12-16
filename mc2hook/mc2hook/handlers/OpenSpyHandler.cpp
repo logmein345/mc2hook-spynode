@@ -267,7 +267,7 @@ namespace
     // queues screen 3C. Skip opening the dialog, including its balanced
     // 4355F0 modal activation/deactivation calls. Keep native login and
     // the list's own asynchronous search and connection routines.
-    bool TryFastSearch(void* self)
+    bool TryFastSearch(void* self, bool queueScreen = true)
     {
         void* frontend = *reinterpret_cast<void**>(0x6957A8);
         void* groups = frontend ? Field<void*>(frontend, 4) : nullptr;
@@ -302,9 +302,12 @@ namespace
         reinterpret_cast<void(__thiscall*)(void*)>(Field<unsigned int*>(list, 0)[3])(list);
         if (!ok)
             return false;
-        hook_output("[SpyNode] FastJoin: skipping host name dialog; entering native specific search.");
-        JoinTiming("connected; specific search queued");
-        reinterpret_cast<void(__thiscall*)(void*, int)>(0x41D6B0)(frontend, 0x3C);
+        if (queueScreen)
+        {
+            hook_output("[SpyNode] FastJoin: skipping host name dialog; entering native specific search.");
+            JoinTiming("connected; specific search queued");
+            reinterpret_cast<void(__thiscall*)(void*, int)>(0x41D6B0)(frontend, 0x3C);
+        }
         return true;
     }
 
@@ -603,6 +606,64 @@ namespace
         return active;
     }
 
+    bool fastDirectSearch = false;
+    // 43E0A5 is the login update's native pop call, after state=7.
+    // Keep the pop; append search to the native FIFO instead of rewriting
+    // the screen stack. The engine owns both transitions and cleanup.
+    void __fastcall QueueSearchAfterLogin(void* frontend, void*)
+    {
+        bool prepared = false;
+        if (fastDirectSearch && NavigationRequested() && connectAttempted &&
+            !searchMenuAttempted && !submitAttempted && successfulExitAnimation &&
+            *reinterpret_cast<unsigned char*>(0x6956F8) &&
+            frontend && frontend == *reinterpret_cast<void**>(0x6957A8) &&
+            Field<int>(frontend, 0x4C) == 0 &&
+            reinterpret_cast<int(__thiscall*)(void*)>(0x41D740)(frontend) == 0x64)
+        {
+            void* groups = Field<void*>(frontend, 4);
+            void* menu = groups ? Field<void*>(groups, 0x40) : nullptr;
+            void* login = groups ? Field<void*>(groups, 0x60) : nullptr;
+            if (menu && login && Field<unsigned int>(menu, 0) == 0x633098 &&
+                Field<int>(menu, 0x80) == 0 &&
+                Field<int>(login, 0x60) == 7 &&
+                static_cast<unsigned char*>(login) + 0xDC == successfulExitAnimation)
+            {
+                navigationBusy = true;
+                prepared = SetMenuChoice(menu, 0x662410, 2) &&
+                    SetMenuChoice(menu, 0x662450, 1) &&
+                    SetMenuChoice(menu, 0x662458, 5) &&
+                    TryFastSearch(menu, false);
+                navigationBusy = false;
+            }
+        }
+        // Always retain the original login pop, including cancellation.
+        reinterpret_cast<void(__thiscall*)(void*)>(0x41D730)(frontend);
+        if (prepared)
+        {
+            searchMenuAttempted = true;
+            submitAttempted = true;
+            hook_output("[SpyNode] FastJoin v7: queued lobby search immediately after native login pop.");
+            JoinTiming("connected; specific search queued");
+            reinterpret_cast<void(__thiscall*)(void*, int)>(0x41D6B0)(frontend, 0x3C);
+        }
+    }
+
+    void InstallDirectSearch()
+    {
+        const unsigned char expected[] = {0xE8, 0x86, 0xF6, 0xFD, 0xFF};
+        unsigned char actual[sizeof(expected)]{};
+        SIZE_T read = 0;
+        if (!ReadProcessMemory(GetCurrentProcess(), reinterpret_cast<const void*>(0x43E0A5),
+            actual, sizeof(actual), &read) || read != sizeof(actual) ||
+            memcmp(actual, expected, sizeof(expected)) != 0)
+        {
+            hook_output("[SpyNode] FastJoin v7 skipped: incompatible login pop call.");
+            return;
+        }
+        InstallCallback("SpyNodeDirectSearch", &QueueSearchAfterLogin, {cb::call(0x43E0A5)});
+        hook_output("[SpyNode] FastJoin v7 queued search experiment installed.");
+    }
+
     void InstallLoginTiming()
     {
         const unsigned int sites[] = {0x43DF79, 0x43DFE2, 0x43E080, 0x43E091};
@@ -643,8 +704,11 @@ namespace
         fastJoin = HookConfig::GetBool("SpyNode", "FastJoin", false);
         fastEarlyLogin = fastJoin && HookConfig::GetBool("SpyNode", "FastJoinEarlyLogin", false);
         fastLoginAnimations = fastJoin && HookConfig::GetBool("SpyNode", "FastJoinLoginAnimations", false);
-        if (fastJoin && (fastLoginAnimations || HookConfig::GetBool("SpyNode", "FastJoinLoginTiming", false)))
+        fastDirectSearch = fastJoin && HookConfig::GetBool("SpyNode", "FastJoinDirectSearch", false);
+        if (fastJoin && (fastDirectSearch || fastLoginAnimations || HookConfig::GetBool("SpyNode", "FastJoinLoginTiming", false)))
             InstallLoginTiming();
+        if (fastDirectSearch)
+            InstallDirectSearch();
         if (fastJoin)
             hook_output("[SpyNode] FastJoin enabled; early login %s.", fastEarlyLogin ? "enabled" : "disabled");
         InstallVTableHook("SpyNodeMainMenu", &UpdateMainMenu, { 0x6330B4 });
