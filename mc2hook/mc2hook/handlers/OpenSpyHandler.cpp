@@ -50,6 +50,47 @@ namespace
         return hook::StaticThunk<0x418470>::Call<int>(originalName);
     }
 
+    // Diagnostic only: this address is an unverified race-related candidate,
+    // not a confirmed title. Read a bounded snapshot without dereferencing it.
+    bool traceRaceName = false;
+    unsigned char previousRaceCandidate[64]{};
+    bool haveRaceCandidate = false;
+
+    void TraceRaceCandidate(int screen, const char* stage)
+    {
+        if (!traceRaceName)
+            return;
+        unsigned char sample[64]{};
+        SIZE_T read = 0;
+        if (!ReadProcessMemory(GetCurrentProcess(),
+            reinterpret_cast<const void*>(0x6C2CB0), sample, sizeof(sample), &read) ||
+            read != sizeof(sample))
+            return;
+        if (haveRaceCandidate && memcmp(previousRaceCandidate, sample, sizeof(sample)) == 0)
+            return;
+        memcpy(previousRaceCandidate, sample, sizeof(sample));
+        haveRaceCandidate = true;
+
+        // Only report bounded printable ASCII candidates; never dump raw memory.
+        // Check both encodings because the candidate's type is not established.
+        char narrow[33]{}, wide[33]{};
+        size_t n = 0, w = 0;
+        while (n < 32 && sample[n] >= 0x20 && sample[n] <= 0x7E)
+        {
+            narrow[n] = static_cast<char>(sample[n]);
+            ++n;
+        }
+        while (w < 31 && sample[2*w] >= 0x20 && sample[2*w] <= 0x7E && sample[2*w+1] == 0)
+        {
+            wide[w] = static_cast<char>(sample[2*w]);
+            ++w;
+        }
+        const bool validNarrow = n > 0 && n < 32 && sample[n] == 0;
+        const bool validWide = w > 0 && sample[2*w] == 0 && sample[2*w+1] == 0;
+        hook_output("[SpyNode RaceTrace] screen=%d stage=%s candidate=0x6C2CB0 ascii='%s' utf16='%s'",
+            screen, stage, validNarrow ? narrow : "", validWide ? wide : "");
+    }
+
     // Trace the native frontend queue, without changing its state or invoking
     // a menu action. The original function is __thiscall with one int argument.
     void __fastcall TraceFrontendTransition(void* self, void*, int screen)
@@ -60,7 +101,9 @@ namespace
             hook_output("[SpyNode] Frontend transition: screen=%d (0x%X), call=%08X",
                 screen, static_cast<unsigned int>(screen), static_cast<unsigned int>(caller));
         }
+        TraceRaceCandidate(screen, "before");
         reinterpret_cast<void(__thiscall*)(void*, int)>(0x41D6B0)(self, screen);
+        TraceRaceCandidate(screen, "after");
     }
 
     void InstallFrontendTrace()
@@ -452,7 +495,8 @@ void OpenSpyHandler::Install()
     mem::write_string(0x64F470, domain); // natneg1.gamespy.com
     mem::write_string(0x64F4AA, domain); // %s.master.gamespy.com
 
-    if (useSpyNode && HookConfig::GetBool("SpyNode", "TraceFrontend", false))
+    traceRaceName = useSpyNode && HookConfig::GetBool("SpyNode", "TraceCustomRaceName", false);
+    if (useSpyNode && (traceRaceName || HookConfig::GetBool("SpyNode", "TraceFrontend", false)))
         InstallFrontendTrace();
 
     if (useSpyNode && HookConfig::GetBool("SpyNode", "ExperimentalLobbySearch", false))
