@@ -77,3 +77,9 @@ The launcher parser self-tests run in CI; registration and browser-to-game behav
 ### Experimental FastJoin (test branch only)
 
 Keep the existing SpyNode automatic navigation options enabled and add `FastJoin=1` to [SpyNode]. This initial test skips the host-name dialog after native Internet login has completed. It sets the same hostname variable and specific-search flag as the native submit handler (0x42AD0C–0x42ADBA), then queues the native lobby list. It does not call -netjoin, skip profile or login initialization, or bypass NAT negotiation. If prerequisites are missing before the screen transition it uses the original auto-navigation path. If the experimental transition fails after it is queued, restart with FastJoin=0. Test with the same exact lobby name and compare the am2hook.log trace and elapsed time. No runtime verification yet.
+
+### Custom race name diagnostics (experimental)
+
+Add `TraceCustomRaceName=1` to the existing [SpyNode] section with `Enabled=1`, and enable `EnableLogFile=1` under [Debug]. Start normally (no join argument required). Create a custom race, rename it to a distinctive short ASCII title, leave the editor, host an Internet lobby, select the race, change to another custom race and then Cruise. Close the game and inspect am2hook.log for `[SpyNode RaceTrace]` entries. Review the log before sharing it.
+
+The diagnostic samples candidate address 0x6C2CB0 around verified native frontend transition calls. It reports bounded printable ASCII/UTF-16 candidates only when the snapshot changes. The address is unverified and this does not yet advertise any QR2 key. Changes occurring entirely within a screen may not be captured until the next transition. Disable the setting if behavior changes. No new network traffic or race state writes are introduced. Runtime validation is required.
