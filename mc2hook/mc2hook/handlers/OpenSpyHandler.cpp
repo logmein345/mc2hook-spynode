@@ -618,6 +618,7 @@ namespace
     // 43E0A5 is the login update's native pop call, after state=7.
     // Keep the pop; append search to the native FIFO instead of rewriting
     // the screen stack. The engine owns both transitions and cleanup.
+    bool traceDirectTransition = false;
     void __fastcall QueueSearchAfterLogin(void* frontend, void*)
     {
         bool prepared = false;
@@ -673,9 +674,132 @@ namespace
         {
             searchMenuAttempted = true;
             submitAttempted = true;
+            traceDirectTransition = true;
             hook_output("[SpyNode] FastJoin v9: queued lobby search immediately after native login pop.");
             JoinTiming("connected; specific search queued");
             reinterpret_cast<void(__thiscall*)(void*, int)>(0x41D6B0)(frontend, 0x3C);
+        }
+    }
+
+    // Trace the native FIFO consumer and transition-completion poll. These
+    // functions are called by the frontend update, not by networking code.
+    void __fastcall TraceTransitionQueue(void* self, void*)
+    {
+        const bool trace = traceDirectTransition && LoginTimingActive() &&
+            self == *reinterpret_cast<void**>(0x6957A8);
+        const int count = trace ? Field<int>(self, 0x4C) : 0;
+        const int busy = trace ? Field<unsigned char>(self, 0x50) : 0;
+        int next = 0;
+        if (trace && count > 0 && count <= 10 && !busy)
+        {
+            const int head = Field<int>(self, 0x48);
+            if (head >= 0 && head < 10)
+                next = Field<int>(self, 0x1C + 4 * ((head + 1) % 10));
+            hook_output("[SpyNode] v10 FIFO dispatch: pending=%d next=%X current=%X",
+                count, next, reinterpret_cast<int(__thiscall*)(void*)>(0x41D740)(self));
+            JoinTiming("native FIFO dispatch");
+        }
+        reinterpret_cast<void(__thiscall*)(void*)>(0x4207C0)(self);
+    }
+
+    bool fastMenuTransition = false;
+    void* scopedMenuAnimation = nullptr;
+
+    int __fastcall TraceMainMenuAnimation(void* animation, void*)
+    {
+        const int active = reinterpret_cast<int(__thiscall*)(void*)>(0x450500)(animation);
+        if (fastMenuTransition && animation && animation == scopedMenuAnimation && active)
+        {
+            // Native update 454E70..455096 selects duration by state and
+            // completes naturally when start+duration <= frontend clock.
+            const int state = Field<int>(animation, 0x1A4);
+            const unsigned int durationOffset = state == 5 ? 0x1D0 :
+                state == 6 ? 0x1D4 : state == 7 ? 0x1EC : state == 8 ? 0x1F0 : 0;
+            if (durationOffset)
+            {
+                const float now = *reinterpret_cast<float*>(0x8602E0);
+                const float duration = Field<float>(animation, durationOffset);
+                const float start = Field<float>(animation, 0x1A0);
+                if (now >= 0.0f && now < 10000000.0f && duration > 0.0f &&
+                    duration < 10.0f && start >= 0.0f && start <= now &&
+                    now < start + duration)
+                {
+                    Field<float>(animation, 0x1A0) = now - duration - 0.05f;
+                    hook_output("[SpyNode] v11 main-menu animation accelerated: state=%d duration=%f", state, duration);
+                    JoinTiming("main-menu animation timer advanced");
+                }
+            }
+        }
+        // Keep original busy result; next native update must finish the animation.
+        return active;
+    }
+
+    void __fastcall TraceTransitionPoll(void* self, void*, int current, int previous)
+    {
+        const bool trace = traceDirectTransition && LoginTimingActive() &&
+            self == *reinterpret_cast<void**>(0x6957A8);
+        const bool busy = trace && Field<unsigned char>(self, 0x50);
+        // Scope only to the verified login/main-menu transition pair.
+        scopedMenuAnimation = nullptr;
+        if (busy && fastMenuTransition && current == 0x64 && previous == 0x1E &&
+            *reinterpret_cast<unsigned char*>(0x6956F8))
+        {
+            void* groups = Field<void*>(self, 4);
+            void* menu = groups ? Field<void*>(groups, 0x40) : nullptr;
+            if (menu && Field<unsigned int>(menu, 0) == 0x633098)
+            {
+                void* data = Field<void*>(menu, 0x60);
+                scopedMenuAnimation = data ? Field<void*>(data, 0xC) : nullptr;
+            }
+        }
+        reinterpret_cast<void(__thiscall*)(void*, int, int)>(0x420AC0)(self, current, previous);
+        scopedMenuAnimation = nullptr;
+        if (busy && !Field<unsigned char>(self, 0x50))
+        {
+            hook_output("[SpyNode] v10 native transition complete: current=%X previous=%X now=%X pending=%d",
+                current, previous, reinterpret_cast<int(__thiscall*)(void*)>(0x41D740)(self),
+                Field<int>(self, 0x4C));
+            JoinTiming("native screen transition complete");
+            if (reinterpret_cast<int(__thiscall*)(void*)>(0x41D740)(self) == 0x3C)
+                traceDirectTransition = false;
+        }
+    }
+
+    void InstallTransitionDiagnostics()
+    {
+        const unsigned int sites[] = {0x420B77, 0x420BBB};
+        const unsigned int targets[] = {0x4207C0, 0x420AC0};
+        for (int i = 0; i < 2; ++i)
+        {
+            unsigned char expected[5] = {0xE8}, actual[5]{};
+            const int displacement = static_cast<int>(targets[i]) - static_cast<int>(sites[i] + 5);
+            memcpy(expected + 1, &displacement, sizeof(displacement));
+            SIZE_T read = 0;
+            if (!ReadProcessMemory(GetCurrentProcess(), reinterpret_cast<const void*>(sites[i]),
+                actual, sizeof(actual), &read) || read != sizeof(actual) ||
+                memcmp(actual, expected, sizeof(expected)) != 0)
+            {
+                hook_output("[SpyNode] v10 transition diagnostics skipped: incompatible call %08X", sites[i]);
+                return;
+            }
+        }
+        InstallCallback("SpyNodeTransitionQueue", &TraceTransitionQueue, {cb::call(0x420B77)});
+        InstallCallback("SpyNodeTransitionPoll", &TraceTransitionPoll, {cb::call(0x420BBB)});
+        hook_output("[SpyNode] FastJoin v10 native transition diagnostics installed.");
+        if (fastMenuTransition)
+        {
+            const unsigned char expected[] = {0xE8, 0xD2, 0x92, 0x02, 0x00};
+            unsigned char actual[sizeof(expected)]{};
+            SIZE_T read = 0;
+            if (ReadProcessMemory(GetCurrentProcess(), reinterpret_cast<const void*>(0x427229),
+                actual, sizeof(actual), &read) && read == sizeof(actual) &&
+                memcmp(actual, expected, sizeof(expected)) == 0)
+            {
+                InstallCallback("SpyNodeMainMenuAnimation", &TraceMainMenuAnimation, {cb::call(0x427229)});
+                hook_output("[SpyNode] FastJoin v11 main-menu animation experiment installed.");
+            }
+            else
+                hook_output("[SpyNode] FastJoin v11 skipped: incompatible animation call.");
         }
     }
 
@@ -693,6 +817,7 @@ namespace
         }
         InstallCallback("SpyNodeDirectSearch", &QueueSearchAfterLogin, {cb::call(0x43E0A5)});
         hook_output("[SpyNode] FastJoin v9 captured login object experiment installed.");
+        InstallTransitionDiagnostics();
     }
 
     void InstallLoginTiming()
@@ -736,6 +861,7 @@ namespace
         fastEarlyLogin = fastJoin && HookConfig::GetBool("SpyNode", "FastJoinEarlyLogin", false);
         fastLoginAnimations = fastJoin && HookConfig::GetBool("SpyNode", "FastJoinLoginAnimations", false);
         fastDirectSearch = fastJoin && HookConfig::GetBool("SpyNode", "FastJoinDirectSearch", false);
+        fastMenuTransition = fastDirectSearch && HookConfig::GetBool("SpyNode", "FastJoinMenuTransition", false);
         if (fastJoin && (fastDirectSearch || fastLoginAnimations || HookConfig::GetBool("SpyNode", "FastJoinLoginTiming", false)))
             InstallLoginTiming();
         if (fastDirectSearch)
