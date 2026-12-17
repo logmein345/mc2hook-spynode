@@ -5,6 +5,11 @@ on:
   push:
     branches: [main]
   workflow_dispatch:
+    inputs:
+      publish_preview:
+        description: Publish v0.1.0 experimental GitHub prerelease (main only)
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -48,3 +53,29 @@ jobs:
           path: dist/
           if-no-files-found: error
           retention-days: 30
+
+  publish-preview:
+    if: github.event_name == 'workflow_dispatch' && inputs.publish_preview && github.ref == 'refs/heads/main'
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: mc2hook-spynode-x86
+          path: dist
+      - name: Package preview
+        run: |
+          cp README.md LICENSE dist/
+          (cd dist && sha256sum dinput8.dll SpyNodeJoin.exe README.md LICENSE > SHA256SUMS.txt && sha256sum -c SHA256SUMS.txt && zip -q ../mc2hook-spynode-v0.1.0-x86.zip dinput8.dll SpyNodeJoin.exe README.md LICENSE SHA256SUMS.txt)
+          sha256sum mc2hook-spynode-v0.1.0-x86.zip > mc2hook-spynode-v0.1.0-x86.zip.sha256
+      - name: Publish GitHub prerelease
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_COMMIT: ${{ github.sha }}
+        run: |
+          gh release create v0.1.0 mc2hook-spynode-v0.1.0-x86.zip mc2hook-spynode-v0.1.0-x86.zip.sha256 --target "$RELEASE_COMMIT" --prerelease --title "v0.1.0 — Experimental Preview" --notes-file RELEASE-NOTES.md
