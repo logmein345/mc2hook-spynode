@@ -67,4 +67,10 @@ jobs:
       - name: Install version-pinned Gitleaks
         run: GOBIN="$RUNNER_TEMP/security-bin" go install github.com/zricethezav/gitleaks/v8@v8.24.2
       - name: Scan history with redaction
-        run: '"$RUNNER_TEMP/security-bin/gitleaks" git --redact=100 --no-banner --log-opts="--all" .'
+        run: |
+          result=0
+          "$RUNNER_TEMP/security-bin/gitleaks" git --redact=100 --no-banner --log-opts="--all" --report-format=json --report-path="$RUNNER_TEMP/gitleaks.json" . || result=$?
+          if [ -f "$RUNNER_TEMP/gitleaks.json" ]; then
+            python3 -c 'import json,sys; rows=json.load(open(sys.argv[1])); print(json.dumps([{k:r.get(k) for k in ("RuleID","File","StartLine","Commit","Fingerprint")} for r in rows],indent=2))' "$RUNNER_TEMP/gitleaks.json"
+          fi
+          exit "$result"
