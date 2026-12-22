@@ -11,7 +11,7 @@ jobs:
     steps:
       - name: Download release asset
         id: download
-        uses: robinraju/release-downloader@v1.13
+        uses: robinraju/release-downloader@28fc21f50d76778e7023361aa1f863e717d3d56f # v1.13
         with:
           tag: ${{ github.event.release.tag_name }}
           fileName: '*.zip'
@@ -31,7 +31,7 @@ jobs:
           echo "VERSION=$VERSION" >> $GITHUB_ENV
 
       - name: Upload to Nexus Mods
-        uses: Nexus-Mods/upload-action@v1.0.0-beta.10
+        uses: Nexus-Mods/upload-action@c96019556046053aa26044b44396cd38929daf23 # v1.0.0-beta.10
         with:
           api_key: ${{ secrets.NEXUS_MODS_API_KEY }}
           mod_id: ${{ vars.NEXUS_MODS_MOD_ID }}

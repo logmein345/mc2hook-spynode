@@ -1,0 +1,76 @@
+name: Supply chain security
+on:
+  pull_request:
+  push:
+    branches: [main]
+  schedule:
+    - cron: '17 9 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  incident-indicators:
+    name: Block unwanted dependencies and incident indicators
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - name: Search tracked files without printing contents
+        run: |
+          status=0
+          git grep -I -i -l -E 'milvus|131\.162\.125\.176' -- . \
+            ':(exclude).github/workflows/supply-chain.yml' \
+            ':(exclude).github/security/python-denylist.txt' \
+            ':(exclude).github/security/resolve_lock.py' || status=$?
+          case "$status" in
+            0) echo "::error::Blocked package or incident indicator found"; exit 1 ;;
+            1) echo "No blocked indicators in tracked files" ;;
+            *) exit "$status" ;;
+          esac
+  osv-source:
+    name: OSV source and lockfile audit
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - name: Install checksum-verified OSV-Scanner
+        run: |
+          curl --fail --silent --show-error --location --retry 3 \
+            'https://github.com/google/osv-scanner/releases/download/v2.7.1/osv-scanner_linux_amd64' \
+            -o "$RUNNER_TEMP/osv-scanner"
+          printf '%s  %s\n' 'fb7dab19a8bd9bbe5c3189f09d4b7ee1820c9553a23bac202648a56efd2f6ee8' "$RUNNER_TEMP/osv-scanner" | sha256sum -c -
+          chmod +x "$RUNNER_TEMP/osv-scanner"
+      - name: Audit supported dependency inventories
+        run: |
+          result=0
+          "$RUNNER_TEMP/osv-scanner" scan source --recursive . || result=$?
+          if [ "$result" -eq 128 ]; then
+            echo "::notice::No OSV-supported package inventory found; incident indicator and action update checks still apply."
+          else
+            exit "$result"
+          fi
+  secret-scan:
+    name: Gitleaks reachable history
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Install version-pinned Gitleaks
+        run: GOBIN="$RUNNER_TEMP/security-bin" go install github.com/zricethezav/gitleaks/v8@v8.24.2
+      - name: Scan history with redaction
+        run: |
+          result=0
+          "$RUNNER_TEMP/security-bin/gitleaks" git --redact=100 --no-banner --log-opts="--all" --report-format=json --report-path="$RUNNER_TEMP/gitleaks.json" . || result=$?
+          if [ -f "$RUNNER_TEMP/gitleaks.json" ]; then
+            python3 -c 'import json,sys; rows=json.load(open(sys.argv[1])); print(json.dumps([{k:r.get(k) for k in ("RuleID","File","StartLine","Commit","Fingerprint")} for r in rows],indent=2))' "$RUNNER_TEMP/gitleaks.json"
+          fi
+          exit "$result"
