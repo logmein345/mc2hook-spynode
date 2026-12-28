@@ -46,6 +46,19 @@ The SpyNode switch also independently enables opt-in experimental features.
 Keep experimental navigation disabled while testing basic multiplayer.
 The existing executable version assumptions still apply.
 
+### Network diagnostics (test branch only)
+
+Enable `TraceNetwork=1` in `[Network]` and `EnableLogFile=1` in
+`[Debug]`, then restart the game and attempt Internet multiplayer. In
+`am2hook.log`, look for `[NetTrace]` lines. These report hostname-field
+readback before/after the patch, how many existing executable Winsock import
+slots were hooked, startup/socket results, resolver/connection results, and
+up to 100 UDP destinations. No payloads are logged. Calls resolved dynamically
+or from other modules may not be visible; zero imported slots or an absence
+of a trace is not proof that no network calls happened. Turn tracing off after
+the diagnostic run. The tracing hooks forward to the original functions and
+preserve their Winsock error values; this is an untested diagnostic build.
+
 ## Experimental SpyNode lobby search
 
 This is an opt-in first step toward browser-to-game joining, not automatic joining yet. Back up your existing DLL and INI before testing. Build the Win32 DLL using the existing Visual Studio solution and install it alongside a legally obtained compatible game executable.

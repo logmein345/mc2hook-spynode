@@ -1,3 +1,4 @@
+#include "NetworkTrace.h"
 #include "OpenSpyHandler.h"
 #include "ServerDomain.h"
 #include <age/data/args.h>
@@ -452,12 +453,22 @@ void OpenSpyHandler::Install()
     char domain[ServerDomain::FieldSize]{};
     const bool valid = ServerDomain::Select(useCustom, custom, useSpyNode, domain);
 
+    const bool traceNetwork = HookConfig::GetBool("Network", "TraceNetwork", false);
+    if (traceNetwork)
+        NetworkTrace::Fields("before patch");
+
     // The two-argument helper copies strlen bytes without a terminator.
     // Write the bounded field, including the null and padding for short names.
     const bool masterList = mem::write_string(0x64F3D4, domain, sizeof(domain)); // %s.ms%d.gamespy.com
     const bool natneg2 = mem::write_string(0x64F45C, domain, sizeof(domain)); // natneg2.gamespy.com
     const bool natneg1 = mem::write_string(0x64F470, domain, sizeof(domain)); // natneg1.gamespy.com
     const bool master = mem::write_string(0x64F4AA, domain, sizeof(domain)); // %s.master.gamespy.com
+
+    if (traceNetwork)
+    {
+        NetworkTrace::Fields("after patch");
+        NetworkTrace::Install();
+    }
 
     if (!masterList || !natneg2 || !natneg1 || !master)
     {
