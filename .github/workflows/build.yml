@@ -15,7 +15,20 @@ permissions:
   contents: read
 
 jobs:
+  test-server-domain:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Test hostname validation and selection
+        run: |
+          g++ -std=c++17 -Wall -Wextra -Werror -pedantic tests/server_domain_test.cpp -o /tmp/server_domain_test
+          /tmp/server_domain_test
+
   build:
+    needs: test-server-domain
     runs-on: windows-2022
     timeout-minutes: 20
     steps:
