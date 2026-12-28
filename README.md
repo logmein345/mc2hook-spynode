@@ -16,6 +16,36 @@ Note that this still requires installing parts of the [Build Tools for Visual St
 - `C++ core features`
 
 
+## Custom GameSpy server
+
+An explicit custom server takes precedence over the OpenSpy/SpyNode default.
+For an isolated staging test, use:
+
+```ini
+[Network]
+UseCustomServer=1
+ServerHost=nodespy.net
+
+[SpyNode]
+Enabled=0
+FastJoin=0
+```
+
+Configure the selected hostname to resolve directly to the intended game server.
+The hook accepts dotted ASCII DNS names up to **11 characters**, with no URL
+scheme, port, slash, IP literal, trailing dot, or whitespace. This is a
+conservative limit based on the existing executable patch, not the DNS maximum.
+An invalid explicit custom target is replaced by `bad.invalid`; the hook does
+not silently redirect the test client to the production server. Check
+`am2hook.log` for the selected domain or invalid/failed patch message (enable
+`EnableLogFile=1` in `[Debug]`).
+
+With `UseCustomServer=0` or absent, the defaults are unchanged:
+`[SpyNode] Enabled=1` selects `spynode.net`; otherwise `openspy.net`.
+The SpyNode switch also independently enables opt-in experimental features.
+Keep experimental navigation disabled while testing basic multiplayer.
+The existing executable version assumptions still apply.
+
 ## Experimental SpyNode lobby search
 
 This is an opt-in first step toward browser-to-game joining, not automatic joining yet. Back up your existing DLL and INI before testing. Build the Win32 DLL using the existing Visual Studio solution and install it alongside a legally obtained compatible game executable.
@@ -37,7 +67,7 @@ Launch from the game directory:
 .\mc2.exe -skipintro -spynodejoin "Test Lobby"
 ```
 
-Enter Internet multiplayer normally, choose Join Specific Game, enter a placeholder if required and submit. The hook substitutes the startup lobby name at the native hostname search call. Select the intended result manually. Only ASCII letters, digits, spaces and hyphens, maximum 32 characters, are supported. Native search is substring-based; duplicate names can occur. Password-protected lobbies still require normal game interaction. Without the option, the normal search and default OpenSpy endpoints are unchanged. With SpyNode enabled, the four existing GameSpy hostname patches use spynode.net instead.
+Enter Internet multiplayer normally, choose Join Specific Game, enter a placeholder if required and submit. The hook substitutes the startup lobby name at the native hostname search call. Select the intended result manually. Only ASCII letters, digits, spaces and hyphens, maximum 32 characters, are supported. Native search is substring-based; duplicate names can occur. Password-protected lobbies still require normal game interaction. Without the option, the normal search and default OpenSpy endpoints are unchanged. With SpyNode enabled and no explicit custom target, the four existing GameSpy hostname patches use spynode.net instead.
 
 Static analysis of the operator-provided executable (SHA-256 058610949fa7edb7106400b4a90e2c5233dea485da618a478565c5280b6221f2): native hostname search at 0x418470, caller at 0x4372F8; the new hook checks the original CALL bytes before installing. Native host selection routine begins at 0x436140. These are observations for this executable only, not universal addresses. No game executable is included. The existing upstream hooks still have their own version assumptions.
 

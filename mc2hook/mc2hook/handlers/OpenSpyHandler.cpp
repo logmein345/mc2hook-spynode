@@ -1,4 +1,5 @@
 #include "OpenSpyHandler.h"
+#include "ServerDomain.h"
 #include <age/data/args.h>
 #include <intrin.h>
 #include <wchar.h>
@@ -444,13 +445,31 @@ namespace
 
 void OpenSpyHandler::Install()
 {
-    // Preserve upstream defaults unless the player opts into SpyNode.
+    // Keep the SpyNode experiment toggle independent of the selected server.
     const bool useSpyNode = HookConfig::GetBool("SpyNode", "Enabled", false);
-    const char* domain = useSpyNode ? "spynode.net" : "openspy.net";
-    mem::write_string(0x64F3D4, domain); // %s.ms%d.gamespy.com
-    mem::write_string(0x64F45C, domain); // natneg2.gamespy.com
-    mem::write_string(0x64F470, domain); // natneg1.gamespy.com
-    mem::write_string(0x64F4AA, domain); // %s.master.gamespy.com
+    const bool useCustom = HookConfig::GetBool("Network", "UseCustomServer", false);
+    const char* custom = HookConfig::GetString("Network", "ServerHost", "");
+    char domain[ServerDomain::FieldSize]{};
+    const bool valid = ServerDomain::Select(useCustom, custom, useSpyNode, domain);
+
+    // The two-argument helper copies strlen bytes without a terminator.
+    // Write the bounded field, including the null and padding for short names.
+    const bool masterList = mem::write_string(0x64F3D4, domain, sizeof(domain)); // %s.ms%d.gamespy.com
+    const bool natneg2 = mem::write_string(0x64F45C, domain, sizeof(domain)); // natneg2.gamespy.com
+    const bool natneg1 = mem::write_string(0x64F470, domain, sizeof(domain)); // natneg1.gamespy.com
+    const bool master = mem::write_string(0x64F4AA, domain, sizeof(domain)); // %s.master.gamespy.com
+
+    if (!masterList || !natneg2 || !natneg1 || !master)
+    {
+        hook_output("[Network] Hostname patch failed; do not use Internet multiplayer.");
+        return;
+    }
+    if (!valid)
+    {
+        hook_output("[Network] Invalid custom ServerHost; using bad.invalid (no production fallback).");
+        return;
+    }
+    hook_output("[Network] GameSpy server domain: %s", domain);
 
     if (useSpyNode && HookConfig::GetBool("SpyNode", "TraceFrontend", false))
         InstallFrontendTrace();
